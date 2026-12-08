@@ -599,7 +599,8 @@ void OrganizerPanelController::SetTaskPlacement(const std::string& placement) {
   if (auto* service =
           SessionServiceFactory::GetForProfile(browser_window_->GetProfile())) {
     WriteTaskSessionData([&](const std::string& key, const std::string& value) {
-      service->AddWindowExtraData(browser_window_->GetSessionID(), key, value);
+      service->AddWindowExtraData(browser_window_->GetSessionID(), key.c_str(),
+                                  value);
     });
   }
 }
