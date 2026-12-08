@@ -49,6 +49,7 @@ struct TaskTab {
   double opened;
   double visited;
   double interacted;
+  bool input_protected;
   bool active;
 };
 

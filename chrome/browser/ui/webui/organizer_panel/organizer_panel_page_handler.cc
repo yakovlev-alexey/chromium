@@ -253,6 +253,8 @@ void OrganizerPanelPageHandler::GetTaskSnapshot(
                    (base::Time::Now() - (base::TimeTicks::Now() - last_input))
                        .InMillisecondsFSinceUnixEpoch());
     }
+    tab->input_protected =
+        controller->HasTaskInputProtection(tab->id, contents);
     tab->active = i == strip->active_index();
     snapshot->tabs.push_back(std::move(tab));
   }

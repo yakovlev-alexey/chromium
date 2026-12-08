@@ -286,9 +286,12 @@ OrganizerPanelController::OrganizerPanelController(
           std::make_unique<PanelViewManager>(*this, browser_window)),
       scoped_unowned_user_data_(browser_window.GetUnownedUserDataHost(),
                                 *this) {
-  browser_window.GetTabStripModel()->AddObserver(this);
-  task_expiry_timer_.Start(FROM_HERE, base::Minutes(1), this,
-                           &OrganizerPanelController::CheckInactiveTaskTabs);
+  if (TabStripModel* model = browser_window.GetTabStripModel()) {
+    model->AddObserver(this);
+    UpdateTaskTabTimes(model);
+    task_expiry_timer_.Start(FROM_HERE, base::Minutes(1), this,
+                             &OrganizerPanelController::CheckInactiveTaskTabs);
+  }
   UpdateOrganizerActionItem();
 
   vertical_tab_strip_animation_subscription_ =
@@ -302,6 +305,10 @@ void OrganizerPanelController::OnTabStripModelChanged(
     TabStripModel* model,
     const TabStripModelChange& change,
     const TabStripSelectionChange& selection) {
+  UpdateTaskTabTimes(model);
+}
+
+void OrganizerPanelController::UpdateTaskTabTimes(TabStripModel* model) {
   const base::Time now = base::Time::Now();
   std::set<int> open;
   int active = -1;
@@ -326,8 +333,39 @@ void OrganizerPanelController::OnTabStripModelChanged(
     }
     last_active_task_tab_ = active;
   }
+  std::erase_if(restored_edited_documents_,
+                [&](const auto& pair) { return !open.contains(pair.first); });
   std::erase_if(task_timing_,
                 [&](const auto& pair) { return !open.contains(pair.first); });
+}
+
+bool OrganizerPanelController::HasTaskInputProtection(
+    int id,
+    content::WebContents* contents) {
+  // A fresh renderer has no input events for text restored by session restore.
+  // Keep the old edit flag until the first restored document is replaced.
+  if (auto entry = restored_edited_documents_.find(id);
+      entry != restored_edited_documents_.end()) {
+    auto* frame = contents->GetPrimaryMainFrame();
+    if (contents->GetController().NeedsReload() || contents->IsLoading() ||
+        !frame->IsRenderFrameLive() ||
+        frame->GetLastCommittedURL().is_empty()) {
+      return true;
+    }
+    const auto& document = frame->GetDocumentToken().value();
+    if (!entry->second) {
+      entry->second = document;
+    }
+    if (*entry->second == document) {
+      return true;
+    }
+    restored_edited_documents_.erase(entry);
+  }
+  auto page =
+      performance_manager::PerformanceManager::GetPrimaryPageNodeForWebContents(
+          contents);
+  return (page && (page->HadUserEdits() || page->HadFormInteraction())) ||
+         contents->NeedToFireBeforeUnload();
 }
 
 OrganizerPanelController::TaskTabTiming
@@ -359,6 +397,9 @@ void OrganizerPanelController::RestoreTaskPlacement(
     }
     const int id = mapped->second;
     tab->Set("id", id);
+    if (tab->FindBool("inputProtected").value_or(false)) {
+      restored_edited_documents_[id] = std::nullopt;
+    }
     auto& timing = task_timing_[id];
     if (auto opened = tab->FindDouble("opened")) {
       timing.opened = base::Time::FromMillisecondsSinceUnixEpoch(*opened);
@@ -461,10 +502,10 @@ void OrganizerPanelController::CheckInactiveTaskTabs() {
             [](const performance_manager::FrameNode* frame) {
               return !frame->IsCapturingMediaStream();
             }) ||
-        page->HadUserEdits() || page->HadFormInteraction() ||
+        HasTaskInputProtection(id, contents) ||
         contents->IsCurrentlyAudible() || page->IsAudible() ||
-        contents->NeedToFireBeforeUnload() || contents->IsBeingCaptured() ||
-        !indicator || indicator->IsCapturingUserMedia(contents) ||
+        contents->IsBeingCaptured() || !indicator ||
+        indicator->IsCapturingUserMedia(contents) ||
         indicator->IsCapturingDisplay(contents) ||
         indicator->IsCapturingWindow(contents) ||
         indicator->IsCapturingTab(contents)) {
@@ -478,7 +519,9 @@ void OrganizerPanelController::CheckInactiveTaskTabs() {
 }
 
 void OrganizerPanelController::SetTaskPlacement(const std::string& placement) {
-  if (task_placement_ == placement) {
+  if (task_placement_ == placement ||
+      (browser_window_->GetTabStripModel() &&
+       browser_window_->GetTabStripModel()->closing_all())) {
     return;
   }
   task_placement_ = placement;

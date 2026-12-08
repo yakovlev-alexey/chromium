@@ -151,6 +151,7 @@ class TaskSidebar extends HTMLElement {
         this.window_.open(tab.id, tab.opened || now());
         const record = this.window_.tabs.get(tab.id)!;
         record.visited = Math.max(record.visited, tab.visited);
+        record.inputProtected = tab.inputProtected;
         record.interacted =
             Math.max(record.interacted, Math.floor(tab.interacted));
         if (tab.active)
@@ -174,7 +175,7 @@ class TaskSidebar extends HTMLElement {
         this.handler_.showUI();
         this.shown_ = true;
       }
-      if (this.model_ && !this.busy_ && now() >= this.retry_) {
+      if (this.model_ && !this.busy_ && !this.dialog_.open && now() >= this.retry_) {
         void this.infer_(false);
       }
     } finally {
@@ -185,7 +186,8 @@ class TaskSidebar extends HTMLElement {
 
   private changed_() {
     this.save_();
-    this.render_();
+    if (this.dragging_ === null) this.render_();
+    else this.signature_ = '';
   }
   private groupName_(id: string|null) {
     return id === null ? freeName :

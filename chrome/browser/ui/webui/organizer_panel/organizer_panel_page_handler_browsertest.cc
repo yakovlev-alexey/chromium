@@ -192,6 +192,38 @@ class OrganizerPanelPageHandlerBrowserTest : public InProcessBrowserTest {
 };
 
 IN_PROC_BROWSER_TEST_F(OrganizerPanelPageHandlerBrowserTest,
+                       TaskSnapshotFollowsItsEmbeddingWindow) {
+  auto contents = content::WebContents::Create(
+      content::WebContents::CreateParams(browser()->GetProfile()));
+  TestHandlerHarness harness(contents.get());
+  auto snapshot = [&]() {
+    base::test::TestFuture<organizer_panel::mojom::TaskSnapshotPtr> result;
+    harness.handler_remote()->GetTaskSnapshot(result.GetCallback());
+    return result.Take();
+  };
+  EXPECT_FALSE(snapshot());
+  webui::SetBrowserWindowInterface(contents.get(), browser());
+  auto first = snapshot();
+  ASSERT_TRUE(first);
+  ASSERT_EQ(first->tabs.size(), 1u);
+  EXPECT_TRUE(first->tabs.front()->active);
+  const int initial_id = first->tabs.front()->id;
+
+  BrowserWindowInterface* other = CreateBrowser(browser()->GetProfile());
+  webui::SetBrowserWindowInterface(contents.get(), other);
+  auto second = snapshot();
+  ASSERT_TRUE(second);
+  ASSERT_EQ(second->tabs.size(), 1u);
+  EXPECT_NE(first->window_id, second->window_id);
+  EXPECT_NE(initial_id, second->tabs.front()->id);
+  harness.handler_remote()->SaveTaskPlacement(first->window_id, "stale");
+  harness.handler_remote()->ActivateTaskTab(first->window_id, initial_id);
+  auto after = snapshot();
+  EXPECT_NE(after->placement, "stale");
+  EXPECT_EQ(after->tabs.front()->id, second->tabs.front()->id);
+}
+
+IN_PROC_BROWSER_TEST_F(OrganizerPanelPageHandlerBrowserTest,
                        ClosePanelHidesOrganizerPanelAndRecordsNoAction) {
   base::HistogramTester histogram_tester;
   auto* controller = OrganizerPanelController::From(browser());

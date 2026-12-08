@@ -19,6 +19,7 @@ export interface TabPlacement {
   opened: number;
   visited: number;
   interacted: number;
+  inputProtected?: boolean;
   revision: number;
 }
 

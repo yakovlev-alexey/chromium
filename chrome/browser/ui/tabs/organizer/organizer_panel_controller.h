@@ -17,6 +17,7 @@
 #include "base/time/time.h"
 #include "base/timer/elapsed_timer.h"
 #include "base/timer/timer.h"
+#include "base/unguessable_token.h"
 #include "chrome/browser/ui/animation/browser_animation_types.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/views/tabs/organizer/organizer_panel_host.h"
@@ -83,6 +84,7 @@ class OrganizerPanelController : public TopChromeWebUIController::Embedder,
   };
 
   TaskTabTiming GetTaskTabTiming(int id) const;
+  bool HasTaskInputProtection(int id, content::WebContents* contents);
   const std::string& task_placement() const { return task_placement_; }
   void RestoreTaskPlacement(const std::string& placement,
                             const std::map<int, int>& restored_ids);
@@ -175,9 +177,12 @@ class OrganizerPanelController : public TopChromeWebUIController::Embedder,
   content::WebContents* EnsureWebContentsCreated();
   std::optional<WebUIContentsWarmupLevel> UpdatePanelWebContents();
 
+  void UpdateTaskTabTimes(TabStripModel* model);
   void CheckInactiveTaskTabs();
   base::RepeatingTimer task_expiry_timer_;
   std::map<int, TaskTabTiming> task_timing_;
+  std::map<int, std::optional<base::UnguessableToken>>
+      restored_edited_documents_;
   int last_active_task_tab_ = -1;
   std::string task_placement_;
   const raw_ref<BrowserWindowInterface> browser_window_;
