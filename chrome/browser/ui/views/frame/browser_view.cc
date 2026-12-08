@@ -2578,13 +2578,6 @@ void BrowserView::OnWindowDidShow() {
     return;
   }
 
-  if (auto* controller = OrganizerPanelController::From(browser_)) {
-    if (controller->GetCurrentOrganizerPanelLocation() ==
-        OrganizerPanelLocation::kVerticalTabStrip) {
-      controller->SetOrganizerVisible(true, /*immediate=*/true);
-    }
-  }
-
   // Show any pending global error bubble.
   GlobalErrorService* service =
       GlobalErrorServiceFactory::GetForProfile(browser_->GetProfile());
@@ -2845,6 +2838,17 @@ void BrowserView::TryNotifyWindowBoundsChanged(const gfx::Rect& widget_bounds) {
 void BrowserView::OnWidgetVisibilityChanged(views::Widget* widget,
                                             bool visible) {
   UpdateLoadingAnimations(visible);
+
+  if (visible && widget == browser_widget_.get() &&
+      !task_sidebar_initialized_) {
+    task_sidebar_initialized_ = true;
+    if (auto* controller = OrganizerPanelController::From(browser_)) {
+      if (controller->GetCurrentOrganizerPanelLocation() ==
+          OrganizerPanelLocation::kVerticalTabStrip) {
+        controller->SetOrganizerVisible(true, /*immediate=*/true);
+      }
+    }
+  }
 
   if (visible &&
       base::FeatureList::IsEnabled(

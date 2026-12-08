@@ -1399,6 +1399,8 @@ class BrowserView : public BrowserWindow,
 
   // True if the browser window has been shown at least once.
   bool window_has_shown_ = false;
+  // A restored background window can first become visible via ShowInactive().
+  bool task_sidebar_initialized_ = false;
 
   bool document_pip_create_result_recorded_ = false;
 
