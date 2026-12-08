@@ -64,6 +64,7 @@ class OrganizerPanelPageHandler : public organizer_panel::mojom::PageHandler {
 
  private:
   void OnLocalModelDetails(int32_t window_id,
+                           const std::string& model,
                            std::string request,
                            QueryLocalModelCallback callback,
                            const std::string& response);

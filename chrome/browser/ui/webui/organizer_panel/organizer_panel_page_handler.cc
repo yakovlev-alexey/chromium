@@ -40,6 +40,22 @@
 
 namespace {
 
+bool IsSelectedTaskModel(BrowserWindowInterface* window,
+                         int32_t window_id,
+                         const std::string& model) {
+  if (!window || window->GetSessionID().id() != window_id || model.empty()) {
+    return false;
+  }
+  auto* controller = OrganizerPanelController::From(window);
+  if (!controller) {
+    return false;
+  }
+  auto state = base::JSONReader::ReadDict(controller->task_placement(),
+                                          base::JSON_PARSE_RFC);
+  const auto* selected = state ? state->FindString("model") : nullptr;
+  return selected && *selected == model;
+}
+
 void FetchOllama(Profile* profile,
                  const GURL& endpoint,
                  std::optional<std::string> body,
@@ -157,9 +173,9 @@ void OrganizerPanelPageHandler::QueryLocalModel(
     const std::string& schema_text,
     QueryLocalModelCallback callback) {
   auto* window = webui::GetBrowserWindowInterface(web_contents_);
-  if (!window || window->GetSessionID().id() != window_id || model.empty() ||
-      model.size() > 256 || instruction.size() > 8192 ||
-      metadata.size() > 1024 * 1024 || schema_text.size() > 1024 * 1024) {
+  if (!IsSelectedTaskModel(window, window_id, model) || model.size() > 256 ||
+      instruction.size() > 8192 || metadata.size() > 1024 * 1024 ||
+      schema_text.size() > 1024 * 1024) {
     std::move(callback).Run("");
     return;
   }
@@ -190,12 +206,13 @@ void OrganizerPanelPageHandler::QueryLocalModel(
   FetchOllama(window->GetProfile(), GURL("http://127.0.0.1:11434/api/show"),
               std::move(show_request),
               base::BindOnce(&OrganizerPanelPageHandler::OnLocalModelDetails,
-                             weak_factory_.GetWeakPtr(), window_id,
+                             weak_factory_.GetWeakPtr(), window_id, model,
                              std::move(*request), std::move(callback)));
 }
 
 void OrganizerPanelPageHandler::OnLocalModelDetails(
     int32_t window_id,
+    const std::string& model,
     std::string request,
     QueryLocalModelCallback callback,
     const std::string& response) {
@@ -204,7 +221,7 @@ void OrganizerPanelPageHandler::OnLocalModelDetails(
       base::JSONReader::ReadDict(response, base::JSON_PARSE_RFC);
   // A local Ollama server can also host aliases to cloud models. Only send
   // tab metadata after the selected model resolves to local weights.
-  if (!window || window->GetSessionID().id() != window_id || !details ||
+  if (!IsSelectedTaskModel(window, window_id, model) || !details ||
       details->contains("remote_model") || details->contains("remote_host") ||
       !details->FindDict("model_info") ||
       details->FindDict("model_info")->empty()) {
