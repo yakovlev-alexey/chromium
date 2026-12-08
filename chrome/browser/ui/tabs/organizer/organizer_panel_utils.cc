@@ -8,7 +8,7 @@
 
 namespace organizer_panel {
 
-BASE_FEATURE(kOrganizerPanel, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kOrganizerPanel, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kOrganizerPanelForeignTabs, base::FEATURE_DISABLED_BY_DEFAULT);
 
 bool IsOrganizerPanelFeatureEnabled() {

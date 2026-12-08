@@ -4,20 +4,31 @@
 
 #include "chrome/browser/ui/tabs/organizer/organizer_panel_controller.h"
 
+#include <set>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base/callback_list.h"
 #include "base/check.h"
 #include "base/functional/bind.h"
+#include "base/hash/hash.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/memory/raw_ref.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/user_metrics.h"
 #include "base/metrics/user_metrics_action.h"
 #include "base/numerics/clamped_math.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "chrome/app/vector_icons/vector_icons.h"
+#include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
+#include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/sessions/session_restore.h"
+#include "chrome/browser/sessions/session_service.h"
+#include "chrome/browser/sessions/session_service_factory.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/ui/actions/actions_util.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
@@ -28,6 +39,7 @@
 #include "chrome/browser/ui/fullscreen/browser_window_fullscreen_controller.h"
 #include "chrome/browser/ui/tabs/organizer/organizer_panel_utils.h"
 #include "chrome/browser/ui/tabs/organizer/organizer_prefs.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
 #include "chrome/browser/ui/views/animations/organizer_panel_animations.h"
@@ -43,11 +55,17 @@
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/feature_engagement/public/feature_constants.h"
+#include "components/performance_manager/public/graph/frame_node.h"
+#include "components/performance_manager/public/graph/graph_operations.h"
+#include "components/performance_manager/public/graph/page_node.h"
+#include "components/performance_manager/public/performance_manager.h"
 #include "components/prefs/pref_service.h"
+#include "components/sessions/content/session_tab_helper.h"
 #include "components/signin/public/base/consent_level.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
 #include "components/site_engagement/content/site_engagement_helper.h"
 #include "components/site_engagement/content/site_engagement_service.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
@@ -262,6 +280,26 @@ class OrganizerPanelController::PanelViewManager {
   OrganizerPanelLocation current_location_ = OrganizerPanelLocation::kNone;
 };
 
+// WebContents' last-interaction timestamp excludes scroll gestures. The
+// interaction observer also sees scroll begins on the selected document.
+class OrganizerPanelController::TaskInputObserver
+    : public content::WebContentsObserver {
+ public:
+  explicit TaskInputObserver(OrganizerPanelController& owner) : owner_(owner) {}
+
+  void Track(content::WebContents* contents) { Observe(contents); }
+
+  void DidGetUserInteraction(const blink::WebInputEvent&) override {
+    auto entry = owner_->task_timing_.find(owner_->last_active_task_tab_);
+    if (entry != owner_->task_timing_.end()) {
+      entry->second.interacted = base::Time::Now();
+    }
+  }
+
+ private:
+  const raw_ref<OrganizerPanelController> owner_;
+};
+
 OrganizerPanelController::OrganizerPanelController(
     BrowserWindowInterface& browser_window,
     actions::ActionItem* root_action_item)
@@ -271,6 +309,13 @@ OrganizerPanelController::OrganizerPanelController(
           std::make_unique<PanelViewManager>(*this, browser_window)),
       scoped_unowned_user_data_(browser_window.GetUnownedUserDataHost(),
                                 *this) {
+  if (TabStripModel* model = browser_window.GetTabStripModel()) {
+    task_input_observer_ = std::make_unique<TaskInputObserver>(*this);
+    model->AddObserver(this);
+    UpdateTaskTabTimes(model);
+    task_expiry_timer_.Start(FROM_HERE, base::Minutes(1), this,
+                             &OrganizerPanelController::CheckInactiveTaskTabs);
+  }
   UpdateOrganizerActionItem();
 
   vertical_tab_strip_animation_subscription_ =
@@ -280,7 +325,363 @@ OrganizerPanelController::OrganizerPanelController(
                                           base::Unretained(this)));
 }
 
+void OrganizerPanelController::OnTabStripModelChanged(
+    TabStripModel* model,
+    const TabStripModelChange& change,
+    const TabStripSelectionChange& selection) {
+  UpdateTaskTabTimes(model);
+}
+
+void OrganizerPanelController::UpdateTaskTabTimes(TabStripModel* model) {
+  const base::Time now = base::Time::Now();
+  std::set<int> open;
+  int active = -1;
+  for (int i = 0; i < model->count(); ++i) {
+    const int id =
+        sessions::SessionTabHelper::IdForTab(model->GetWebContentsAt(i)).id();
+    open.insert(id);
+    task_timing_.try_emplace(id, TaskTabTiming{now, base::Time(), now});
+    if (i == model->active_index()) {
+      active = id;
+    }
+  }
+  if (active != last_active_task_tab_) {
+    if (auto it = task_timing_.find(last_active_task_tab_);
+        it != task_timing_.end()) {
+      it->second.interacted = now;
+    }
+    if (active != -1) {
+      auto& timing = task_timing_.at(active);
+      timing.visited = now;
+      timing.interacted = now;
+    }
+    last_active_task_tab_ = active;
+  }
+  task_input_observer_->Track(model->GetActiveWebContents());
+  std::erase_if(restored_edited_documents_,
+                [&](const auto& pair) { return !open.contains(pair.first); });
+  std::erase_if(task_timing_,
+                [&](const auto& pair) { return !open.contains(pair.first); });
+}
+
+bool OrganizerPanelController::HasTaskInputProtection(
+    int id,
+    content::WebContents* contents) {
+  // A fresh renderer has no input events for text restored by session restore.
+  // Keep the old edit flag until the first restored document is replaced.
+  if (auto entry = restored_edited_documents_.find(id);
+      entry != restored_edited_documents_.end()) {
+    auto* frame = contents->GetPrimaryMainFrame();
+    if (contents->GetController().NeedsReload() || contents->IsLoading() ||
+        !frame->IsRenderFrameLive() ||
+        frame->GetLastCommittedURL().is_empty()) {
+      return true;
+    }
+    const auto& document = frame->GetDocumentToken().value();
+    if (!entry->second) {
+      entry->second = document;
+    }
+    if (*entry->second == document) {
+      return true;
+    }
+    restored_edited_documents_.erase(entry);
+  }
+  auto page =
+      performance_manager::PerformanceManager::GetPrimaryPageNodeForWebContents(
+          contents);
+  return page && (page->HadUserEdits() || page->HadFormInteraction());
+}
+
+OrganizerPanelController::TaskTabTiming
+OrganizerPanelController::GetTaskTabTiming(int id) const {
+  auto it = task_timing_.find(id);
+  return it == task_timing_.end() ? TaskTabTiming{} : it->second;
+}
+
+namespace {
+
+// One session command has a 16-bit length. Store large windows in pieces
+// and validate the manifest before restoring a partially written session.
+constexpr size_t kTaskChunkBytes = 56 * 1024;
+constexpr size_t kMaxTaskPlacementBytes = 4 * 1024 * 1024;
+constexpr char kTaskSessionKey[] = "task_sidebar";
+
+std::string TaskChunkKey(size_t index) {
+  return base::StrCat({kTaskSessionKey, ".", base::NumberToString(index)});
+}
+
+std::string ReadTaskSessionData(
+    const std::map<std::string, std::string>& data) {
+  auto entry = data.find(kTaskSessionKey);
+  if (entry == data.end()) {
+    return {};
+  }
+  if (!entry->second.starts_with("chunks ")) {
+    return entry->second;
+  }
+  const auto separator = entry->second.find(' ', 7);
+  size_t size = 0;
+  if (separator == std::string::npos ||
+      !base::StringToSizeT(
+          std::string_view(entry->second).substr(7, separator - 7), &size) ||
+      size <= kTaskChunkBytes || size > kMaxTaskPlacementBytes) {
+    return {};
+  }
+  std::string placement;
+  placement.reserve(size);
+  for (size_t offset = 0; offset < size; offset += kTaskChunkBytes) {
+    auto part = data.find(TaskChunkKey(offset / kTaskChunkBytes));
+    if (part == data.end() ||
+        part->second.size() != std::min(kTaskChunkBytes, size - offset)) {
+      return {};
+    }
+    placement.append(part->second);
+  }
+  if (base::NumberToString(base::PersistentHash(placement)) !=
+      entry->second.substr(separator + 1)) {
+    return {};
+  }
+  return placement;
+}
+}  // namespace
+
+void OrganizerPanelController::WriteTaskSessionData(
+    base::FunctionRef<void(const std::string&, const std::string&)> write)
+    const {
+  if (task_placement_.empty()) {
+    return;
+  }
+  if (task_placement_.size() <= kTaskChunkBytes) {
+    write(kTaskSessionKey, task_placement_);
+    return;
+  }
+  for (size_t offset = 0; offset < task_placement_.size();
+       offset += kTaskChunkBytes) {
+    write(TaskChunkKey(offset / kTaskChunkBytes),
+          task_placement_.substr(offset, kTaskChunkBytes));
+  }
+  write(kTaskSessionKey,
+        base::StrCat(
+            {"chunks ", base::NumberToString(task_placement_.size()), " ",
+             base::NumberToString(base::PersistentHash(task_placement_))}));
+}
+
+void OrganizerPanelController::RestoreTaskPlacement(
+    const std::map<std::string, std::string>& extra_data,
+    const std::map<int, int>& restored_ids) {
+  auto state = base::JSONReader::ReadDict(ReadTaskSessionData(extra_data),
+                                          base::JSON_PARSE_RFC);
+  if (!state || state->FindInt("version") != 1) {
+    return;
+  }
+  auto* tabs = state->FindList("tabs");
+  if (!tabs) {
+    return;
+  }
+  base::ListValue restored;
+  for (auto& entry : *tabs) {
+    auto* tab = entry.GetIfDict();
+    if (!tab) {
+      continue;
+    }
+    const auto mapped = restored_ids.find(tab->FindInt("id").value_or(-1));
+    if (mapped == restored_ids.end()) {
+      continue;
+    }
+    const int id = mapped->second;
+    tab->Set("id", id);
+    if (tab->FindBool("inputProtected").value_or(false)) {
+      restored_edited_documents_[id] = std::nullopt;
+    }
+    auto& timing = task_timing_[id];
+    if (auto opened = tab->FindDouble("opened")) {
+      timing.opened = base::Time::FromMillisecondsSinceUnixEpoch(*opened);
+    }
+    if (id != last_active_task_tab_) {
+      timing.visited = base::Time::FromMillisecondsSinceUnixEpoch(
+          tab->FindDouble("visited").value_or(0));
+      if (auto interacted = tab->FindDouble("interacted")) {
+        timing.interacted =
+            base::Time::FromMillisecondsSinceUnixEpoch(*interacted);
+      }
+    }
+    restored.Append(std::move(entry));
+  }
+  state->Set("tabs", std::move(restored));
+  // The rejection is specific to the same set of open tabs. Rekey it with
+  // the placements, and drop ideas whose original members were not restored.
+  base::ListValue dismissed;
+  if (const auto* keys = state->FindList("dismissed")) {
+    for (const auto& entry : *keys) {
+      if (!entry.is_string()) {
+        continue;
+      }
+      auto key =
+          base::JSONReader::ReadList(entry.GetString(), base::JSON_PARSE_RFC);
+      if (!key || key->size() != 2 || !(*key)[0].is_string() ||
+          !(*key)[1].is_list()) {
+        continue;
+      }
+      const auto& ids = (*key)[1].GetList();
+      std::set<int> new_ids;
+      for (const auto& value : ids) {
+        auto it = restored_ids.find(value.GetIfInt().value_or(-1));
+        if (it != restored_ids.end()) {
+          new_ids.insert(it->second);
+        }
+      }
+      if (new_ids.size() == ids.size()) {
+        base::ListValue sorted;
+        for (int id : new_ids) {
+          sorted.Append(id);
+        }
+        (*key)[1] = base::Value(std::move(sorted));
+        if (auto encoded = base::WriteJson(*key)) {
+          dismissed.Append(std::move(*encoded));
+        }
+      }
+    }
+  }
+  state->Set("dismissed", std::move(dismissed));
+  if (auto json = base::WriteJson(*state)) {
+    SetTaskPlacement(*json);
+  }
+}
+
+void OrganizerPanelController::CheckInactiveTaskTabs() {
+  auto* model = browser_window_->GetTabStripModel();
+  if (task_placement_.empty() || model->closing_all() ||
+      SessionRestore::IsRestoring(browser_window_->GetProfile())) {
+    return;
+  }
+  auto state =
+      base::JSONReader::ReadDict(task_placement_, base::JSON_PARSE_RFC);
+  if (!state || state->FindInt("version") != 1) {
+    return;
+  }
+  const auto* groups = state->FindList("groups");
+  const auto* placements = state->FindList("tabs");
+  if (!groups || !placements) {
+    return;
+  }
+  std::map<std::string, bool> pinned_groups;
+  for (const auto& entry : *groups) {
+    const auto* group = entry.GetIfDict();
+    if (group && group->FindString("id")) {
+      pinned_groups[*group->FindString("id")] =
+          group->FindBool("pinned").value_or(true);
+    }
+  }
+  std::map<int, const base::DictValue*> by_id;
+  for (const auto& entry : *placements) {
+    const auto* tab = entry.GetIfDict();
+    if (tab && tab->FindInt("id")) {
+      by_id[*tab->FindInt("id")] = tab;
+    }
+  }
+  const auto now = base::Time::Now();
+  auto indicator = MediaCaptureDevicesDispatcher::GetInstance()
+                       ->GetMediaStreamCaptureIndicator();
+  const auto window = browser_window_->GetWeakPtr();
+  const auto revision = task_placement_revision_;
+  std::vector<base::WeakPtr<content::WebContents>> candidates;
+  for (int i = model->count() - 1; i >= 0; --i) {
+    if (i != model->active_index() && !model->IsTabPinned(i)) {
+      candidates.push_back(model->GetWebContentsAt(i)->GetWeakPtr());
+    }
+  }
+  for (const auto& candidate : candidates) {
+    auto* contents = candidate.get();
+    if (!contents) {
+      continue;
+    }
+    const int id = sessions::SessionTabHelper::IdForTab(contents).id();
+    const auto found = by_id.find(id);
+    if (found == by_id.end()) {
+      continue;
+    }
+    const auto& placement = *found->second;
+    if (placement.FindBool("pinned").value_or(true)) {
+      continue;
+    }
+    const std::string* group = placement.FindString("group");
+    if (group &&
+        (!pinned_groups.contains(*group) || pinned_groups.at(*group))) {
+      continue;
+    }
+    auto saved_time = placement.FindDouble("interacted");
+    if (!saved_time || *saved_time <= 0) {
+      continue;
+    }
+    base::Time interacted =
+        std::max(GetTaskTabTiming(id).interacted,
+                 base::Time::FromMillisecondsSinceUnixEpoch(*saved_time));
+    auto last_input = contents->GetLastInteractionTimeTicks();
+    if (!last_input.is_null()) {
+      interacted =
+          std::max(interacted, now - (base::TimeTicks::Now() - last_input));
+    }
+    if (now - interacted < (group ? base::Hours(72) : base::Hours(24))) {
+      continue;
+    }
+    const int i = model->GetIndexOfWebContents(contents);
+    if (i == TabStripModel::kNoTab || i == model->active_index() ||
+        model->IsTabPinned(i)) {
+      continue;
+    }
+    // A restored tab can exist before its renderer, form state and media
+    // indicators are ready. Retry on the next sweep once the document is live.
+    auto page = performance_manager::PerformanceManager::
+        GetPrimaryPageNodeForWebContents(contents);
+    if (!page || contents->IsBeingDestroyed() || contents->IsLoading() ||
+        !contents->GetPrimaryMainFrame()->IsRenderFrameLive() ||
+        contents->GetController().NeedsReload() ||
+        page->GetLoadingState() ==
+            performance_manager::PageNode::LoadingState::kLoadingNotStarted ||
+        !performance_manager::GraphOperations::VisitFrameTreePreOrder(
+            page.get(),
+            [](const performance_manager::FrameNode* frame) {
+              return !frame->IsCapturingMediaStream();
+            }) ||
+        HasTaskInputProtection(id, contents) ||
+        contents->NeedToFireBeforeUnload() ||
+        contents->IsCurrentlyAudible() || page->IsAudible() ||
+        contents->IsBeingCaptured() || !indicator ||
+        indicator->IsCapturingUserMedia(contents) ||
+        indicator->IsCapturingDisplay(contents) ||
+        indicator->IsCapturingWindow(contents) ||
+        indicator->IsCapturingTab(contents)) {
+      continue;
+    }
+    model->CloseWebContentsAt(i, CLOSE_CREATE_HISTORICAL_TAB);
+    // Observers can destroy or rearrange other tabs, or change their groups.
+    // The next candidate is checked against its live index and page signals.
+    if (!window || From(window.get()) != this || model->closing_all() ||
+        task_placement_revision_ != revision) {
+      return;
+    }
+  }
+}
+
+void OrganizerPanelController::SetTaskPlacement(const std::string& placement) {
+  if (task_placement_ == placement ||
+      (browser_window_->GetTabStripModel() &&
+       browser_window_->GetTabStripModel()->closing_all())) {
+    return;
+  }
+  task_placement_ = placement;
+  ++task_placement_revision_;
+  if (auto* service =
+          SessionServiceFactory::GetForProfile(browser_window_->GetProfile())) {
+    WriteTaskSessionData([&](const std::string& key, const std::string& value) {
+      service->AddWindowExtraData(browser_window_->GetSessionID(), key.c_str(),
+                                  value);
+    });
+  }
+}
+
 OrganizerPanelController::~OrganizerPanelController() {
+  TabStripModelObserver::StopObservingAll(this);
   if (is_visible_) {
     RecordCloseMetrics();
   }

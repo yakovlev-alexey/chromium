@@ -7,7 +7,7 @@
 
 namespace tabs {
 
-inline constexpr int kVerticalTabStripDefaultUncollapsedWidth = 240;
+inline constexpr int kVerticalTabStripDefaultUncollapsedWidth = 320;
 // TODO(crbug.com/465833741): Replace constant with derived value based on
 // caption buttons.
 inline constexpr int kVerticalTabStripUncollapsedMinWidth = 126;

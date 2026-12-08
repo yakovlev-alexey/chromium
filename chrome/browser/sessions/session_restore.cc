@@ -76,6 +76,7 @@
 #include "chrome/browser/ui/startup/startup_browser_creator.h"
 #include "chrome/browser/ui/startup/startup_tab.h"
 #include "chrome/browser/ui/startup/startup_types.h"
+#include "chrome/browser/ui/tabs/organizer/organizer_panel_controller.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
@@ -1100,6 +1101,7 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
     aura::WindowOcclusionTracker::ScopedPause pause_occlusion_tracking;
 #endif
 
+    std::map<int, int> restored_task_ids;
     // Capture all the splits and all tabs to split.
     std::map<split_tabs::SplitTabId, std::vector<tabs::TabInterface*>>
         tabs_by_split_id;
@@ -1125,11 +1127,16 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
       // windows or when launching a hosted app from the app launcher.
       int tab_index = i + initial_tab_count;
       RestoreTab(tab, browser, is_active_browser, restored_tabs, new_group_ids,
-                 &tabs_by_split_id, tab_index, is_selected_tab,
-                 last_active_time_ticks, tab.last_active_time,
+                 &tabs_by_split_id, restored_task_ids, tab_index,
+                 is_selected_tab, last_active_time_ticks, tab.last_active_time,
                  did_show_browser);
     }
 
+    if (!is_foreign_session_restore_) {
+      if (auto* controller = OrganizerPanelController::From(browser)) {
+        controller->RestoreTaskPlacement(window.extra_data, restored_task_ids);
+      }
+    }
     for (const auto& pair : tabs_by_split_id) {
       const split_tabs::SplitTabId split_id = pair.first;
       const std::vector<tabs::TabInterface*> tab_contents_list = pair.second;
@@ -1160,6 +1167,7 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
                                  tab_groups::TabGroupId>* new_group_ids,
                   std::map<split_tabs::SplitTabId,
                            std::vector<tabs::TabInterface*>>* tabs_by_split_id,
+                  std::map<int, int>& restored_task_ids,
                   const int tab_index,
                   bool is_selected_tab,
                   base::TimeTicks last_active_time_ticks,
@@ -1215,6 +1223,9 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
     // cross-process Desktop session restores instead of re-keying
     // `PageContentCache`.
     if (!is_foreign_session_restore_ && tab.tab_id.is_valid()) {
+      restored_task_ids.emplace(
+          tab.tab_id.id(),
+          sessions::SessionTabHelper::IdForTab(web_contents).id());
       page_content_annotations::PageContentExtractionService*
           extraction_service = page_content_annotations::
               PageContentExtractionServiceFactory::GetForProfile(profile_);

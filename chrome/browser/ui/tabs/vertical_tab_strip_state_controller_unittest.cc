@@ -76,13 +76,14 @@ class VerticalTabStripStateControllerTest : public testing::Test {
 };
 
 TEST_F(VerticalTabStripStateControllerTest, Initial) {
-  EXPECT_FALSE(controller()->ShouldDisplayVerticalTabs());
+  EXPECT_TRUE(controller()->ShouldDisplayVerticalTabs());
   EXPECT_FALSE(controller()->IsCollapsed());
   EXPECT_EQ(kVerticalTabStripDefaultUncollapsedWidth,
             controller()->GetUncollapsedWidth());
 }
 
 TEST_F(VerticalTabStripStateControllerTest, VerticalTabsEnabled) {
+  controller()->SetVerticalTabsEnabled(false);
   auto subscription = controller()->RegisterOnModeChanged(base::BindRepeating(
       [](bool display_vertical_tabs,
          VerticalTabStripStateController* controller) {
@@ -109,6 +110,7 @@ TEST_F(VerticalTabStripStateControllerTest, VerticalTabsEnabled) {
 
 
 TEST_F(VerticalTabStripStateControllerTest, VerticalTabsEnabledFirstTime) {
+  controller()->SetVerticalTabsEnabled(false);
   base::UserActionTester user_action_tester;
   ASSERT_FALSE(
       pref_service()->GetBoolean(prefs::kVerticalTabsEnabledFirstTime));
@@ -242,6 +244,7 @@ TEST_F(VerticalTabStripStateControllerTest, ExpandOnHoverEnabledChanged) {
 }
 
 TEST_F(VerticalTabStripStateControllerTest, ImmersiveModeLock) {
+  controller()->SetVerticalTabsEnabled(false);
   int call_count = 0;
   auto subscription = controller()->RegisterOnModeChanged(base::BindRepeating(
       [](int* call_count, VerticalTabStripStateController* controller) {
@@ -306,6 +309,7 @@ TEST_F(VerticalTabStripStateControllerTest, VerifyRecentlyUsedPrefs) {
 
 TEST_F(VerticalTabStripStateControllerTest,
        ImmersiveModeLockShowsToastWhenEnabling) {
+  controller()->SetVerticalTabsEnabled(false);
   MockToastController mock_toast_controller(&mock_browser_window_interface_);
 
   // Initially disabled.
@@ -395,6 +399,7 @@ TEST_F(VerticalTabStripStateControllerTest,
 
 TEST_F(VerticalTabStripStateControllerTest,
        ImmersiveModeLockShowsToastRepeatedlyWhenEnabling) {
+  controller()->SetVerticalTabsEnabled(false);
   // Start with vertical tabs disabled.
   ASSERT_FALSE(controller()->ShouldDisplayVerticalTabs());
 

@@ -6,15 +6,21 @@
 #define CHROME_BROWSER_UI_TABS_ORGANIZER_ORGANIZER_PANEL_CONTROLLER_H_
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
+#include <string>
 
 #include "base/callback_list.h"
 #include "base/functional/callback_forward.h"
+#include "base/functional/function_ref.h"
 #include "base/memory/raw_ptr.h"
 #include "base/time/time.h"
 #include "base/timer/elapsed_timer.h"
+#include "base/timer/timer.h"
+#include "base/unguessable_token.h"
 #include "chrome/browser/ui/animation/browser_animation_types.h"
+#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/views/tabs/organizer/organizer_panel_host.h"
 #include "chrome/browser/ui/webui/top_chrome/top_chrome_web_ui_controller.h"
 #include "chrome/browser/ui/webui/top_chrome/webui_contents_warmup_level.h"
@@ -59,7 +65,8 @@ enum class OrganizerPanelCloseAction {
 // Manages the Organizer Panel, its animations, its placement in the browser,
 // etc.
 class OrganizerPanelController : public TopChromeWebUIController::Embedder,
-                                 public content::WebContentsObserver {
+                                 public content::WebContentsObserver,
+                                 public TabStripModelObserver {
  public:
   DECLARE_USER_DATA(OrganizerPanelController);
 
@@ -71,6 +78,26 @@ class OrganizerPanelController : public TopChromeWebUIController::Embedder,
 
   static OrganizerPanelController* From(BrowserWindowInterface* browser_window);
 
+  struct TaskTabTiming {
+    base::Time opened;
+    base::Time visited;
+    base::Time interacted;
+  };
+
+  TaskTabTiming GetTaskTabTiming(int id) const;
+  bool HasTaskInputProtection(int id, content::WebContents* contents);
+  const std::string& task_placement() const { return task_placement_; }
+  void WriteTaskSessionData(
+      base::FunctionRef<void(const std::string&, const std::string&)> write)
+      const;
+  void RestoreTaskPlacement(
+      const std::map<std::string, std::string>& extra_data,
+      const std::map<int, int>& restored_ids);
+  void SetTaskPlacement(const std::string& placement);
+  void OnTabStripModelChanged(
+      TabStripModel* model,
+      const TabStripModelChange& change,
+      const TabStripSelectionChange& selection) override;
   bool IsOrganizerPanelVisible() const;
 
   // Returns whether the organizer panel is currently visible and embedded
@@ -155,6 +182,17 @@ class OrganizerPanelController : public TopChromeWebUIController::Embedder,
   content::WebContents* EnsureWebContentsCreated();
   std::optional<WebUIContentsWarmupLevel> UpdatePanelWebContents();
 
+  void UpdateTaskTabTimes(TabStripModel* model);
+  void CheckInactiveTaskTabs();
+  base::RepeatingTimer task_expiry_timer_;
+  std::map<int, TaskTabTiming> task_timing_;
+  class TaskInputObserver;
+  std::unique_ptr<TaskInputObserver> task_input_observer_;
+  std::map<int, std::optional<base::UnguessableToken>>
+      restored_edited_documents_;
+  int last_active_task_tab_ = -1;
+  std::string task_placement_;
+  uint64_t task_placement_revision_ = 0;
   const raw_ref<BrowserWindowInterface> browser_window_;
   const raw_ptr<actions::ActionItem> root_action_item_;
 

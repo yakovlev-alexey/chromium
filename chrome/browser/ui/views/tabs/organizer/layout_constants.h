@@ -12,11 +12,11 @@
 namespace organizer_panel {
 
 // Minimum width of the organizer panel.
-inline constexpr int kOrganizerPanelMinWidth =
-    tabs::kVerticalTabStripDefaultUncollapsedWidth;
+inline constexpr int kOrganizerPanelMinWidth = 240;
 
 // Default width of the organizer panel (used in horizontal tabs mode).
-inline constexpr int kOrganizerPanelDefaultWidth = 320;
+inline constexpr int kOrganizerPanelDefaultWidth =
+    tabs::kVerticalTabStripDefaultUncollapsedWidth;
 
 // Min amount larger the organizer panel should be than an uncollapsed vertical
 // tab strip.

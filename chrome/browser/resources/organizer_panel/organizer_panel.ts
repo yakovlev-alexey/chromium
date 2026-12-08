@@ -5,6 +5,7 @@
 import '/strings.m.js';
 import '//resources/js/profile_load_time_data.js';
 import './app.js';
+import './task_panel.js';
 
 export type {Range} from '/tab_group_shared/search.js';
 export type {SearchApiProxy} from '/tab_group_shared/search_api_proxy.js';

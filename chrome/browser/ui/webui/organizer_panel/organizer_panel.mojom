@@ -40,8 +40,36 @@ interface Page {
   OnSectionsStateChanged(map<SectionId, SectionState> sections_state);
 };
 
+// Only tabs belonging to the embedding browser are included.
+struct TaskTab {
+  int32 id;
+  string title;
+  string url;
+  int32 opener;
+  double opened;
+  double visited;
+  double interacted;
+  // Persist edit protection across session restore. Recheck live unload
+  // handlers on each expiry sweep.
+  bool input_protected;
+  bool active;
+};
+
+struct TaskSnapshot {
+  int32 window_id;
+  array<TaskTab> tabs;
+  string placement;
+};
+
 // Browser-side handler for general panel requests from WebUI page.
 interface PageHandler {
+  ListLocalModels() => (string response);
+  QueryLocalModel(int32 window_id, string model, string instruction, string metadata, string schema)
+      => (string response);
+  GetTaskSnapshot() => (TaskSnapshot? snapshot);
+  SaveTaskPlacement(int32 window_id, string placement);
+  ActivateTaskTab(int32 window_id, int32 tab_id);
+
   // Notifies the browser that the UI is ready to be shown.
   ShowUI();
 

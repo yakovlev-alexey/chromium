@@ -2839,6 +2839,17 @@ void BrowserView::OnWidgetVisibilityChanged(views::Widget* widget,
                                             bool visible) {
   UpdateLoadingAnimations(visible);
 
+  if (visible && widget == browser_widget_.get() &&
+      !task_sidebar_initialized_) {
+    task_sidebar_initialized_ = true;
+    if (auto* controller = OrganizerPanelController::From(browser_)) {
+      if (controller->GetCurrentOrganizerPanelLocation() ==
+          OrganizerPanelLocation::kVerticalTabStrip) {
+        controller->SetOrganizerVisible(true, /*immediate=*/true);
+      }
+    }
+  }
+
   if (visible &&
       base::FeatureList::IsEnabled(
           features::kDeferLayoutDuringBrowserStartup) &&

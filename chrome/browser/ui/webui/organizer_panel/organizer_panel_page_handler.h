@@ -10,6 +10,7 @@
 
 #include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "chrome/browser/ui/webui/organizer_panel/organizer_panel.mojom.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
@@ -39,6 +40,17 @@ class OrganizerPanelPageHandler : public organizer_panel::mojom::PageHandler {
   ~OrganizerPanelPageHandler() override;
 
   // organizer_panel::mojom::PageHandler:
+  void ListLocalModels(ListLocalModelsCallback callback) override;
+  void QueryLocalModel(int32_t window_id,
+                       const std::string& model,
+                       const std::string& instruction,
+                       const std::string& metadata,
+                       const std::string& schema,
+                       QueryLocalModelCallback callback) override;
+  void GetTaskSnapshot(GetTaskSnapshotCallback callback) override;
+  void SaveTaskPlacement(int32_t window_id,
+                         const std::string& placement) override;
+  void ActivateTaskTab(int32_t window_id, int32_t tab_id) override;
   void ShowUI() override;
   void ClosePanel() override;
   void GetSectionState(organizer_panel::mojom::SectionId section_id,
@@ -51,6 +63,11 @@ class OrganizerPanelPageHandler : public organizer_panel::mojom::PageHandler {
                           bool is_filtered) override;
 
  private:
+  void OnLocalModelDetails(int32_t window_id,
+                           const std::string& model,
+                           std::string request,
+                           QueryLocalModelCallback callback,
+                           const std::string& response);
   void OnBrowserWindowInterfaceChanged();
   void OnSectionsStateChanged();
 
@@ -66,6 +83,7 @@ class OrganizerPanelPageHandler : public organizer_panel::mojom::PageHandler {
   std::optional<bool> in_tray_view_;
   base::CallbackListSubscription browser_window_changed_subscription_;
   base::CallbackListSubscription organizer_panel_subscription_;
+  base::WeakPtrFactory<OrganizerPanelPageHandler> weak_factory_{this};
 };
 
 #endif  // CHROME_BROWSER_UI_WEBUI_ORGANIZER_PANEL_ORGANIZER_PANEL_PAGE_HANDLER_H_

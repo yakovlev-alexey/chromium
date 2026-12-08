@@ -4,11 +4,13 @@
 
 #include "chrome/browser/ui/webui/organizer_panel/organizer_panel_page_handler.h"
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <utility>
 
 #include "base/containers/flat_map.h"
+#include "base/json/json_reader.h"
 #include "base/run_loop.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
@@ -190,6 +192,110 @@ class OrganizerPanelPageHandlerBrowserTest : public InProcessBrowserTest {
  private:
   base::test::ScopedFeatureList scoped_feature_list_;
 };
+
+IN_PROC_BROWSER_TEST_F(OrganizerPanelPageHandlerBrowserTest,
+                       TaskSidebarOpensEmbeddedInTheVerticalStrip) {
+  auto* controller = OrganizerPanelController::From(browser());
+  ASSERT_TRUE(controller);
+  EXPECT_TRUE(controller->IsOrganizerPanelEmbeddedInVerticalTabStrip());
+}
+
+IN_PROC_BROWSER_TEST_F(OrganizerPanelPageHandlerBrowserTest,
+                       UnloadHandlerDoesNotPersistAsEditedInput) {
+  auto* contents = active_web_contents();
+  ASSERT_TRUE(content::NavigateToURL(contents, GURL("data:text/html,Hello")));
+  ASSERT_TRUE(content::ExecJs(contents, "window.onbeforeunload = () => 'x'"));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return contents->NeedToFireBeforeUnload(); }));
+  auto panel = content::WebContents::Create(
+      content::WebContents::CreateParams(browser()->GetProfile()));
+  webui::SetBrowserWindowInterface(panel.get(), browser());
+  TestHandlerHarness harness(panel.get());
+  base::test::TestFuture<organizer_panel::mojom::TaskSnapshotPtr> result;
+  harness.handler_remote()->GetTaskSnapshot(result.GetCallback());
+  auto snapshot = result.Take();
+  ASSERT_TRUE(snapshot);
+  ASSERT_EQ(snapshot->tabs.size(), 1u);
+  EXPECT_FALSE(snapshot->tabs.front()->input_protected);
+  ASSERT_TRUE(content::ExecJs(contents, "window.onbeforeunload = null"));
+  EXPECT_TRUE(base::test::RunUntil(
+      [&]() { return !contents->NeedToFireBeforeUnload(); }));
+}
+
+IN_PROC_BROWSER_TEST_F(OrganizerPanelPageHandlerBrowserTest,
+                       TaskSnapshotFollowsItsEmbeddingWindow) {
+  auto contents = content::WebContents::Create(
+      content::WebContents::CreateParams(browser()->GetProfile()));
+  TestHandlerHarness harness(contents.get());
+  auto snapshot = [&]() {
+    base::test::TestFuture<organizer_panel::mojom::TaskSnapshotPtr> result;
+    harness.handler_remote()->GetTaskSnapshot(result.GetCallback());
+    return result.Take();
+  };
+  EXPECT_FALSE(snapshot());
+  webui::SetBrowserWindowInterface(contents.get(), browser());
+  auto first = snapshot();
+  ASSERT_TRUE(first);
+  ASSERT_EQ(first->tabs.size(), 1u);
+  EXPECT_TRUE(first->tabs.front()->active);
+  const int initial_id = first->tabs.front()->id;
+
+  BrowserWindowInterface* other = CreateBrowser(browser()->GetProfile());
+  webui::SetBrowserWindowInterface(contents.get(), other);
+  auto second = snapshot();
+  ASSERT_TRUE(second);
+  ASSERT_EQ(second->tabs.size(), 1u);
+  EXPECT_NE(first->window_id, second->window_id);
+  EXPECT_NE(initial_id, second->tabs.front()->id);
+  harness.handler_remote()->SaveTaskPlacement(first->window_id, "stale");
+  harness.handler_remote()->ActivateTaskTab(first->window_id, initial_id);
+  auto after = snapshot();
+  EXPECT_NE(after->placement, "stale");
+  EXPECT_EQ(after->tabs.front()->id, second->tabs.front()->id);
+}
+
+IN_PROC_BROWSER_TEST_F(OrganizerPanelPageHandlerBrowserTest,
+                       LargeTaskWindowSessionDataRoundTrips) {
+  auto* controller = OrganizerPanelController::From(browser());
+  ASSERT_TRUE(controller);
+  const std::string group_name(80000, 'a');
+  const std::string placement =
+      "{\"version\":1,\"tabs\":[],\"groups\":[{\"name\":\"" + group_name +
+      "\"}]}";
+  controller->SetTaskPlacement(placement);
+  std::map<std::string, std::string> saved;
+  controller->WriteTaskSessionData(
+      [&](const std::string& key, const std::string& data) {
+        EXPECT_LT(data.size(), 64u * 1024);
+        saved.emplace(key, data);
+      });
+  ASSERT_GT(saved.size(), 1u);
+  controller->SetTaskPlacement("{}");
+  controller->RestoreTaskPlacement(saved, {});
+  EXPECT_NE(controller->task_placement().find(group_name), std::string::npos);
+
+  saved.erase("task_sidebar.1");
+  controller->SetTaskPlacement("{}");
+  controller->RestoreTaskPlacement(saved, {});
+  EXPECT_EQ(controller->task_placement(), "{}");
+}
+
+IN_PROC_BROWSER_TEST_F(OrganizerPanelPageHandlerBrowserTest,
+                       RestoredDismissalsUseNewSessionIds) {
+  auto* controller = OrganizerPanelController::From(browser());
+  ASSERT_TRUE(controller);
+  controller->RestoreTaskPlacement(
+      {{"task_sidebar",
+        R"({"version":1,"tabs":[],"dismissed":["[\"release\",[1,2]]","[\"other\",[1,3]]"]})"}},
+      {{1, 200}, {2, 100}});
+  auto state = base::JSONReader::ReadDict(controller->task_placement(),
+                                          base::JSON_PARSE_RFC);
+  ASSERT_TRUE(state);
+  const auto* dismissed = state->FindList("dismissed");
+  ASSERT_TRUE(dismissed);
+  ASSERT_EQ(dismissed->size(), 1u);
+  EXPECT_EQ((*dismissed)[0].GetString(), R"(["release",[100,200]])");
+}
 
 IN_PROC_BROWSER_TEST_F(OrganizerPanelPageHandlerBrowserTest,
                        ClosePanelHidesOrganizerPanelAndRecordsNoAction) {
@@ -402,6 +508,7 @@ IN_PROC_BROWSER_TEST_F(OrganizerPanelPageHandlerBrowserTest,
   base::HistogramTester histogram_tester;
   auto* const controller = OrganizerPanelController::From(browser());
   ASSERT_TRUE(controller);
+  controller->SetOrganizerVisible(false, /*immediate=*/true);
   ASSERT_FALSE(controller->IsOrganizerPanelVisible());
 
   TestHandlerHarness closed_harness(active_web_contents());
