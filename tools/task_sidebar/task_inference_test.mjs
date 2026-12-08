@@ -72,3 +72,29 @@ test(
         suggestions: [{name: 'Review invoice', tabs: [1, 3]}]
       });
     });
+
+test('a proposal with the exact existing task name reuses its group', () => {
+  const w = new TaskWindow();
+  w.groups.set('id', {
+    id: 'id',
+    name: 'Release',
+    kind: 'automatic',
+    description: '',
+    pinned: false
+  });
+  const reply = JSON.stringify(
+      {moves: [], suggestions: [{name: 'Release', tabs: [2, 3]}]});
+  assert.deepEqual(
+      readResult(reply, new Set([2, 3]), w.groups).moves,
+      [{id: 2, target: 'id'}, {id: 3, target: 'id'}]);
+  w.groups.set('another', {
+    id: 'another',
+    name: 'Release',
+    kind: 'manual',
+    description: '',
+    pinned: false
+  });
+  assert.deepEqual(
+      readResult(reply, new Set([2, 3]), w.groups),
+      {moves: [], suggestions: []});
+});

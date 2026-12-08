@@ -45,6 +45,7 @@ class OrganizerPanelPageHandler : public organizer_panel::mojom::PageHandler {
                        const std::string& model,
                        const std::string& instruction,
                        const std::string& metadata,
+                       const std::string& schema,
                        QueryLocalModelCallback callback) override;
   void GetTaskSnapshot(GetTaskSnapshotCallback callback) override;
   void SaveTaskPlacement(int32_t window_id,

@@ -61,7 +61,7 @@ struct TaskSnapshot {
 // Browser-side handler for general panel requests from WebUI page.
 interface PageHandler {
   ListLocalModels() => (string response);
-  QueryLocalModel(int32 window_id, string model, string instruction, string metadata)
+  QueryLocalModel(int32 window_id, string model, string instruction, string metadata, string schema)
       => (string response);
   GetTaskSnapshot() => (TaskSnapshot? snapshot);
   SaveTaskPlacement(int32 window_id, string placement);

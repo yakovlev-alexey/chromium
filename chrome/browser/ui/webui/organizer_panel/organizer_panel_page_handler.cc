@@ -152,20 +152,31 @@ void OrganizerPanelPageHandler::QueryLocalModel(
     const std::string& model,
     const std::string& instruction,
     const std::string& metadata,
+    const std::string& schema_text,
     QueryLocalModelCallback callback) {
   auto* window = webui::GetBrowserWindowInterface(web_contents_);
   if (!window || window->GetSessionID().id() != window_id || model.empty() ||
       model.size() > 256 || instruction.size() > 8192 ||
-      metadata.size() > 1024 * 1024) {
+      metadata.size() > 1024 * 1024 || schema_text.size() > 1024 * 1024) {
     std::move(callback).Run("");
     return;
   }
   base::DictValue body;
   body.Set("model", model);
   body.Set("system", instruction);
-  body.Set("prompt", metadata);
+  body.Set("prompt",
+           base::StrCat({"Organize these tabs. Identify the specific shared "
+                         "task and exclude singletons. Input:\n",
+                         metadata}));
   body.Set("stream", false);
-  body.Set("format", "json");
+  body.Set("think", false);
+  body.Set("options", base::DictValue().Set("temperature", 0));
+  auto schema = base::JSONReader::ReadDict(schema_text, base::JSON_PARSE_RFC);
+  if (!schema) {
+    std::move(callback).Run("");
+    return;
+  }
+  body.Set("format", std::move(*schema));
   auto request = base::WriteJson(body);
   base::DictValue selection;
   selection.Set("model", model);

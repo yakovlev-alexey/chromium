@@ -4,7 +4,7 @@
 
 import {browserProxyFactory} from './organizer_panel.mojom-webui.js';
 import type {TaskSnapshot, TaskTab} from './organizer_panel.mojom-webui.js';
-import {GROUPING_INSTRUCTION, groupingInput, readResult} from './task_inference.js';
+import {GROUPING_INSTRUCTION, groupingInput, groupingSchema, readResult} from './task_inference.js';
 import type {Suggestion} from './task_inference.js';
 import {TaskWindow} from './task_window.js';
 import type {PlacementChange, TabPlacement, TaskGroup} from './task_window.js';
@@ -518,6 +518,13 @@ class TaskSidebar extends HTMLElement {
     const pages = [...this.meta_.values()].map(
         t => ({...t, opener: t.opener < 0 ? null : t.opener}));
     const input = groupingInput(this.window_, pages, regroup);
+    if (!input.tabs.length) {
+      if (regroup) {
+        this.preview_([], []);
+        this.render_();
+      }
+      return;
+    }
     const key = JSON.stringify(input);
     if (!regroup && (key === this.requestKey_ || !input.tabs.length))
       return;
@@ -527,7 +534,8 @@ class TaskSidebar extends HTMLElement {
         input.tabs.map(t => [t.id, this.window_.tabs.get(t.id)!.revision]));
     try {
       const {response} = await this.handler_.queryLocalModel(
-          this.windowId_, this.model_, GROUPING_INSTRUCTION, key);
+          this.windowId_, this.model_, GROUPING_INSTRUCTION, key,
+          JSON.stringify(groupingSchema(input)));
       if (epoch !== this.epoch_)
         return;
       const latest = await this.handler_.getTaskSnapshot();
