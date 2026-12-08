@@ -29,7 +29,8 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterBooleanPref(prefs::kVerticalTabsExpandOnHoverEnabled, true);
   registry->RegisterBooleanPref(prefs::kVerticalTabsEnabledFirstTime, false);
   registry->RegisterBooleanPref(prefs::kVerticalTabsCollapsedState, false);
-  registry->RegisterIntegerPref(prefs::kVerticalTabsUncollapsedWidth, 320);
+  registry->RegisterIntegerPref(prefs::kVerticalTabsUncollapsedWidth,
+                                kVerticalTabStripDefaultUncollapsedWidth);
   registry->RegisterTimePref(prefs::kVerticalTabsEverythingMenuLastPressed,
                              base::Time());
 }

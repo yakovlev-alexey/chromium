@@ -194,6 +194,13 @@ class OrganizerPanelPageHandlerBrowserTest : public InProcessBrowserTest {
 };
 
 IN_PROC_BROWSER_TEST_F(OrganizerPanelPageHandlerBrowserTest,
+                       TaskSidebarOpensEmbeddedInTheVerticalStrip) {
+  auto* controller = OrganizerPanelController::From(browser());
+  ASSERT_TRUE(controller);
+  EXPECT_TRUE(controller->IsOrganizerPanelEmbeddedInVerticalTabStrip());
+}
+
+IN_PROC_BROWSER_TEST_F(OrganizerPanelPageHandlerBrowserTest,
                        TaskSnapshotFollowsItsEmbeddingWindow) {
   auto contents = content::WebContents::Create(
       content::WebContents::CreateParams(browser()->GetProfile()));
@@ -479,6 +486,7 @@ IN_PROC_BROWSER_TEST_F(OrganizerPanelPageHandlerBrowserTest,
   base::HistogramTester histogram_tester;
   auto* const controller = OrganizerPanelController::From(browser());
   ASSERT_TRUE(controller);
+  controller->SetOrganizerVisible(false, /*immediate=*/true);
   ASSERT_FALSE(controller->IsOrganizerPanelVisible());
 
   TestHandlerHarness closed_harness(active_web_contents());
