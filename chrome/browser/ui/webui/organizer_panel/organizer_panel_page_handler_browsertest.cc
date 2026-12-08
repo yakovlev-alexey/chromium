@@ -201,6 +201,28 @@ IN_PROC_BROWSER_TEST_F(OrganizerPanelPageHandlerBrowserTest,
 }
 
 IN_PROC_BROWSER_TEST_F(OrganizerPanelPageHandlerBrowserTest,
+                       UnloadHandlerDoesNotPersistAsEditedInput) {
+  auto* contents = active_web_contents();
+  ASSERT_TRUE(content::NavigateToURL(contents, GURL("data:text/html,Hello")));
+  ASSERT_TRUE(content::ExecJs(contents, "window.onbeforeunload = () => 'x'"));
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return contents->NeedToFireBeforeUnload(); }));
+  auto panel = content::WebContents::Create(
+      content::WebContents::CreateParams(browser()->GetProfile()));
+  webui::SetBrowserWindowInterface(panel.get(), browser());
+  TestHandlerHarness harness(panel.get());
+  base::test::TestFuture<organizer_panel::mojom::TaskSnapshotPtr> result;
+  harness.handler_remote()->GetTaskSnapshot(result.GetCallback());
+  auto snapshot = result.Take();
+  ASSERT_TRUE(snapshot);
+  ASSERT_EQ(snapshot->tabs.size(), 1u);
+  EXPECT_FALSE(snapshot->tabs.front()->input_protected);
+  ASSERT_TRUE(content::ExecJs(contents, "window.onbeforeunload = null"));
+  EXPECT_TRUE(base::test::RunUntil(
+      [&]() { return !contents->NeedToFireBeforeUnload(); }));
+}
+
+IN_PROC_BROWSER_TEST_F(OrganizerPanelPageHandlerBrowserTest,
                        TaskSnapshotFollowsItsEmbeddingWindow) {
   auto contents = content::WebContents::Create(
       content::WebContents::CreateParams(browser()->GetProfile()));

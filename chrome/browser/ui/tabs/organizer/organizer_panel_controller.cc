@@ -389,8 +389,7 @@ bool OrganizerPanelController::HasTaskInputProtection(
   auto page =
       performance_manager::PerformanceManager::GetPrimaryPageNodeForWebContents(
           contents);
-  return (page && (page->HadUserEdits() || page->HadFormInteraction())) ||
-         contents->NeedToFireBeforeUnload();
+  return page && (page->HadUserEdits() || page->HadFormInteraction());
 }
 
 OrganizerPanelController::TaskTabTiming
@@ -645,6 +644,7 @@ void OrganizerPanelController::CheckInactiveTaskTabs() {
               return !frame->IsCapturingMediaStream();
             }) ||
         HasTaskInputProtection(id, contents) ||
+        contents->NeedToFireBeforeUnload() ||
         contents->IsCurrentlyAudible() || page->IsAudible() ||
         contents->IsBeingCaptured() || !indicator ||
         indicator->IsCapturingUserMedia(contents) ||

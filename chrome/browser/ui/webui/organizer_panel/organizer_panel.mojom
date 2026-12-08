@@ -49,6 +49,8 @@ struct TaskTab {
   double opened;
   double visited;
   double interacted;
+  // Persist edit protection across session restore. Recheck live unload
+  // handlers on each expiry sweep.
   bool input_protected;
   bool active;
 };
