@@ -32,6 +32,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
+#include "net/base/load_flags.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
@@ -59,6 +60,7 @@ void FetchOllama(Profile* profile,
       })");
   auto request = std::make_unique<network::ResourceRequest>();
   request->url = endpoint;
+  request->load_flags = net::LOAD_BYPASS_PROXY | net::LOAD_DISABLE_CACHE;
   request->credentials_mode = network::mojom::CredentialsMode::kOmit;
   request->redirect_mode = network::mojom::RedirectMode::kError;
   request->method = body ? "POST" : "GET";
