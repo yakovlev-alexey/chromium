@@ -192,6 +192,7 @@ class OrganizerPanelController : public TopChromeWebUIController::Embedder,
       restored_edited_documents_;
   int last_active_task_tab_ = -1;
   std::string task_placement_;
+  uint64_t task_placement_revision_ = 0;
   const raw_ref<BrowserWindowInterface> browser_window_;
   const raw_ptr<actions::ActionItem> root_action_item_;
 

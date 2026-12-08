@@ -7,6 +7,7 @@
 #include <set>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base/callback_list.h"
 #include "base/check.h"
@@ -582,11 +583,19 @@ void OrganizerPanelController::CheckInactiveTaskTabs() {
   const auto now = base::Time::Now();
   auto indicator = MediaCaptureDevicesDispatcher::GetInstance()
                        ->GetMediaStreamCaptureIndicator();
+  const auto window = browser_window_->GetWeakPtr();
+  const auto revision = task_placement_revision_;
+  std::vector<base::WeakPtr<content::WebContents>> candidates;
   for (int i = model->count() - 1; i >= 0; --i) {
-    if (i == model->active_index() || model->IsTabPinned(i)) {
+    if (i != model->active_index() && !model->IsTabPinned(i)) {
+      candidates.push_back(model->GetWebContentsAt(i)->GetWeakPtr());
+    }
+  }
+  for (const auto& candidate : candidates) {
+    auto* contents = candidate.get();
+    if (!contents) {
       continue;
     }
-    auto* contents = model->GetWebContentsAt(i);
     const int id = sessions::SessionTabHelper::IdForTab(contents).id();
     const auto found = by_id.find(id);
     if (found == by_id.end()) {
@@ -616,6 +625,11 @@ void OrganizerPanelController::CheckInactiveTaskTabs() {
     if (now - interacted < (group ? base::Hours(72) : base::Hours(24))) {
       continue;
     }
+    const int i = model->GetIndexOfWebContents(contents);
+    if (i == TabStripModel::kNoTab || i == model->active_index() ||
+        model->IsTabPinned(i)) {
+      continue;
+    }
     // A restored tab can exist before its renderer, form state and media
     // indicators are ready. Retry on the next sweep once the document is live.
     auto page = performance_manager::PerformanceManager::
@@ -640,9 +654,12 @@ void OrganizerPanelController::CheckInactiveTaskTabs() {
       continue;
     }
     model->CloseWebContentsAt(i, CLOSE_CREATE_HISTORICAL_TAB);
-    // Closing a tab can synchronously run observers that change other tabs.
-    // Re-evaluate the whole window before closing another one.
-    break;
+    // Observers can destroy or rearrange other tabs, or change their groups.
+    // The next candidate is checked against its live index and page signals.
+    if (!window || From(window.get()) != this || model->closing_all() ||
+        task_placement_revision_ != revision) {
+      return;
+    }
   }
 }
 
@@ -653,6 +670,7 @@ void OrganizerPanelController::SetTaskPlacement(const std::string& placement) {
     return;
   }
   task_placement_ = placement;
+  ++task_placement_revision_;
   if (auto* service =
           SessionServiceFactory::GetForProfile(browser_window_->GetProfile())) {
     WriteTaskSessionData([&](const std::string& key, const std::string& value) {
