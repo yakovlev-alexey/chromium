@@ -1133,11 +1133,8 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
     }
 
     if (!is_foreign_session_restore_) {
-      auto saved = window.extra_data.find("task_sidebar");
-      if (saved != window.extra_data.end()) {
-        if (auto* controller = OrganizerPanelController::From(browser)) {
-          controller->RestoreTaskPlacement(saved->second, restored_task_ids);
-        }
+      if (auto* controller = OrganizerPanelController::From(browser)) {
+        controller->RestoreTaskPlacement(window.extra_data, restored_task_ids);
       }
     }
     for (const auto& pair : tabs_by_split_id) {

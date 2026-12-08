@@ -4,6 +4,7 @@
 
 #include "chrome/browser/ui/webui/organizer_panel/organizer_panel_page_handler.h"
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -221,6 +222,32 @@ IN_PROC_BROWSER_TEST_F(OrganizerPanelPageHandlerBrowserTest,
   auto after = snapshot();
   EXPECT_NE(after->placement, "stale");
   EXPECT_EQ(after->tabs.front()->id, second->tabs.front()->id);
+}
+
+IN_PROC_BROWSER_TEST_F(OrganizerPanelPageHandlerBrowserTest,
+                       LargeTaskWindowSessionDataRoundTrips) {
+  auto* controller = OrganizerPanelController::From(browser());
+  ASSERT_TRUE(controller);
+  const std::string group_name(80000, 'a');
+  const std::string placement =
+      "{\"version\":1,\"tabs\":[],\"groups\":[{\"name\":\"" + group_name +
+      "\"}]}";
+  controller->SetTaskPlacement(placement);
+  std::map<std::string, std::string> saved;
+  controller->WriteTaskSessionData(
+      [&](const std::string& key, const std::string& data) {
+        EXPECT_LT(data.size(), 64u * 1024);
+        saved.emplace(key, data);
+      });
+  ASSERT_GT(saved.size(), 1u);
+  controller->SetTaskPlacement("{}");
+  controller->RestoreTaskPlacement(saved, {});
+  EXPECT_NE(controller->task_placement().find(group_name), std::string::npos);
+
+  saved.erase("task_sidebar.1");
+  controller->SetTaskPlacement("{}");
+  controller->RestoreTaskPlacement(saved, {});
+  EXPECT_EQ(controller->task_placement(), "{}");
 }
 
 IN_PROC_BROWSER_TEST_F(OrganizerPanelPageHandlerBrowserTest,

@@ -13,6 +13,7 @@
 
 #include "base/callback_list.h"
 #include "base/functional/callback_forward.h"
+#include "base/functional/function_ref.h"
 #include "base/memory/raw_ptr.h"
 #include "base/time/time.h"
 #include "base/timer/elapsed_timer.h"
@@ -86,8 +87,12 @@ class OrganizerPanelController : public TopChromeWebUIController::Embedder,
   TaskTabTiming GetTaskTabTiming(int id) const;
   bool HasTaskInputProtection(int id, content::WebContents* contents);
   const std::string& task_placement() const { return task_placement_; }
-  void RestoreTaskPlacement(const std::string& placement,
-                            const std::map<int, int>& restored_ids);
+  void WriteTaskSessionData(
+      base::FunctionRef<void(const std::string&, const std::string&)> write)
+      const;
+  void RestoreTaskPlacement(
+      const std::map<std::string, std::string>& extra_data,
+      const std::map<int, int>& restored_ids);
   void SetTaskPlacement(const std::string& placement);
   void OnTabStripModelChanged(
       TabStripModel* model,

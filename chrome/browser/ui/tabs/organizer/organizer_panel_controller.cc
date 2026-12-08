@@ -11,6 +11,7 @@
 #include "base/callback_list.h"
 #include "base/check.h"
 #include "base/functional/bind.h"
+#include "base/hash/hash.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/memory/raw_ref.h"
@@ -19,6 +20,7 @@
 #include "base/metrics/user_metrics_action.h"
 #include "base/numerics/clamped_math.h"
 #include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
@@ -374,10 +376,79 @@ OrganizerPanelController::GetTaskTabTiming(int id) const {
   return it == task_timing_.end() ? TaskTabTiming{} : it->second;
 }
 
+namespace {
+
+// One session command has a 16-bit length. Store large windows in pieces
+// and validate the manifest before restoring a partially written session.
+constexpr size_t kTaskChunkBytes = 56 * 1024;
+constexpr size_t kMaxTaskPlacementBytes = 4 * 1024 * 1024;
+constexpr char kTaskSessionKey[] = "task_sidebar";
+
+std::string TaskChunkKey(size_t index) {
+  return base::StrCat({kTaskSessionKey, ".", base::NumberToString(index)});
+}
+
+std::string ReadTaskSessionData(
+    const std::map<std::string, std::string>& data) {
+  auto entry = data.find(kTaskSessionKey);
+  if (entry == data.end()) {
+    return {};
+  }
+  if (!entry->second.starts_with("chunks ")) {
+    return entry->second;
+  }
+  const auto separator = entry->second.find(' ', 7);
+  size_t size = 0;
+  if (separator == std::string::npos ||
+      !base::StringToSizeT(
+          std::string_view(entry->second).substr(7, separator - 7), &size) ||
+      size <= kTaskChunkBytes || size > kMaxTaskPlacementBytes) {
+    return {};
+  }
+  std::string placement;
+  placement.reserve(size);
+  for (size_t offset = 0; offset < size; offset += kTaskChunkBytes) {
+    auto part = data.find(TaskChunkKey(offset / kTaskChunkBytes));
+    if (part == data.end() ||
+        part->second.size() != std::min(kTaskChunkBytes, size - offset)) {
+      return {};
+    }
+    placement.append(part->second);
+  }
+  if (base::NumberToString(base::PersistentHash(placement)) !=
+      entry->second.substr(separator + 1)) {
+    return {};
+  }
+  return placement;
+}
+}  // namespace
+
+void OrganizerPanelController::WriteTaskSessionData(
+    base::FunctionRef<void(const std::string&, const std::string&)> write)
+    const {
+  if (task_placement_.empty()) {
+    return;
+  }
+  if (task_placement_.size() <= kTaskChunkBytes) {
+    write(kTaskSessionKey, task_placement_);
+    return;
+  }
+  for (size_t offset = 0; offset < task_placement_.size();
+       offset += kTaskChunkBytes) {
+    write(TaskChunkKey(offset / kTaskChunkBytes),
+          task_placement_.substr(offset, kTaskChunkBytes));
+  }
+  write(kTaskSessionKey,
+        base::StrCat(
+            {"chunks ", base::NumberToString(task_placement_.size()), " ",
+             base::NumberToString(base::PersistentHash(task_placement_))}));
+}
+
 void OrganizerPanelController::RestoreTaskPlacement(
-    const std::string& placement,
+    const std::map<std::string, std::string>& extra_data,
     const std::map<int, int>& restored_ids) {
-  auto state = base::JSONReader::ReadDict(placement, base::JSON_PARSE_RFC);
+  auto state = base::JSONReader::ReadDict(ReadTaskSessionData(extra_data),
+                                          base::JSON_PARSE_RFC);
   if (!state || state->FindInt("version") != 1) {
     return;
   }
@@ -527,8 +598,9 @@ void OrganizerPanelController::SetTaskPlacement(const std::string& placement) {
   task_placement_ = placement;
   if (auto* service =
           SessionServiceFactory::GetForProfile(browser_window_->GetProfile())) {
-    service->AddWindowExtraData(browser_window_->GetSessionID(), "task_sidebar",
-                                task_placement_);
+    WriteTaskSessionData([&](const std::string& key, const std::string& value) {
+      service->AddWindowExtraData(browser_window_->GetSessionID(), key, value);
+    });
   }
 }
 

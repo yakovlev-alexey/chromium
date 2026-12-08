@@ -39,6 +39,7 @@
 #include "chrome/browser/ui/sessions/session_tab_group_utils.h"
 #include "chrome/browser/ui/startup/startup_browser_creator.h"
 #include "chrome/browser/ui/tabs/features.h"
+#include "chrome/browser/ui/tabs/organizer/organizer_panel_controller.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -853,6 +854,15 @@ void SessionServiceBase::BuildCommandsForBrowser(
               tabs::TabStripModelSelectionState::kFocusedTabGroupIdKey,
               focused_group->ToString()));
     }
+  }
+
+  if (const auto* organizer = OrganizerPanelController::From(browser)) {
+    organizer->WriteTaskSessionData(
+        [&](const std::string& key, const std::string& value) {
+          command_storage_manager()->AppendRebuildCommand(
+              sessions::CreateAddWindowExtraDataCommand(browser->GetSessionID(),
+                                                        key, value));
+        });
   }
 
   if (const auto* const controller =
