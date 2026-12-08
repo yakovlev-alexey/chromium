@@ -186,6 +186,8 @@ class OrganizerPanelController : public TopChromeWebUIController::Embedder,
   void CheckInactiveTaskTabs();
   base::RepeatingTimer task_expiry_timer_;
   std::map<int, TaskTabTiming> task_timing_;
+  class TaskInputObserver;
+  std::unique_ptr<TaskInputObserver> task_input_observer_;
   std::map<int, std::optional<base::UnguessableToken>>
       restored_edited_documents_;
   int last_active_task_tab_ = -1;

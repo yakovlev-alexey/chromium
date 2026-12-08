@@ -279,6 +279,26 @@ class OrganizerPanelController::PanelViewManager {
   OrganizerPanelLocation current_location_ = OrganizerPanelLocation::kNone;
 };
 
+// WebContents' last-interaction timestamp excludes scroll gestures. The
+// interaction observer also sees scroll begins on the selected document.
+class OrganizerPanelController::TaskInputObserver
+    : public content::WebContentsObserver {
+ public:
+  explicit TaskInputObserver(OrganizerPanelController& owner) : owner_(owner) {}
+
+  void Track(content::WebContents* contents) { Observe(contents); }
+
+  void DidGetUserInteraction(const blink::WebInputEvent&) override {
+    auto entry = owner_->task_timing_.find(owner_->last_active_task_tab_);
+    if (entry != owner_->task_timing_.end()) {
+      entry->second.interacted = base::Time::Now();
+    }
+  }
+
+ private:
+  const raw_ref<OrganizerPanelController> owner_;
+};
+
 OrganizerPanelController::OrganizerPanelController(
     BrowserWindowInterface& browser_window,
     actions::ActionItem* root_action_item)
@@ -289,6 +309,7 @@ OrganizerPanelController::OrganizerPanelController(
       scoped_unowned_user_data_(browser_window.GetUnownedUserDataHost(),
                                 *this) {
   if (TabStripModel* model = browser_window.GetTabStripModel()) {
+    task_input_observer_ = std::make_unique<TaskInputObserver>(*this);
     model->AddObserver(this);
     UpdateTaskTabTimes(model);
     task_expiry_timer_.Start(FROM_HERE, base::Minutes(1), this,
@@ -335,6 +356,7 @@ void OrganizerPanelController::UpdateTaskTabTimes(TabStripModel* model) {
     }
     last_active_task_tab_ = active;
   }
+  task_input_observer_->Track(model->GetActiveWebContents());
   std::erase_if(restored_edited_documents_,
                 [&](const auto& pair) { return !open.contains(pair.first); });
   std::erase_if(task_timing_,
