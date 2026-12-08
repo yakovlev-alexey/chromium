@@ -20,9 +20,21 @@ task-sidebar {
   overflow-y: auto;
 }
 
-task-sidebar main { padding: 8px; }
-task-sidebar h2 { font-size: 0.95em; margin: 14px 0 6px; }
-task-sidebar button, task-sidebar input, task-sidebar select { font: inherit; }
+task-sidebar main {
+  padding: 8px;
+}
+
+task-sidebar h2 {
+  font-size: 0.95em;
+  margin: 14px 0 6px;
+}
+
+task-sidebar button,
+ task-sidebar input,
+ task-sidebar select {
+  font: inherit;
+}
+
 task-sidebar button {
   background: transparent;
   border: 0;
@@ -32,15 +44,27 @@ task-sidebar button {
   min-height: 28px;
   padding-inline: 5px;
 }
-task-sidebar button:hover { background: var(--color-sys-surface-container-high, ButtonFace); }
-task-sidebar :focus-visible { outline: 2px solid Highlight; }
-task-sidebar .group-header, task-sidebar .task-row {
+
+task-sidebar button:hover {
+  background: var(--color-sys-surface-container-high, ButtonFace);
+}
+
+task-sidebar :focus-visible {
+  outline: 2px solid Highlight;
+}
+
+task-sidebar .group-header,
+ task-sidebar .task-row {
   align-items: center;
   display: flex;
   gap: 3px;
   min-height: 30px;
 }
-task-sidebar .group-header h2 { flex: 1; }
+
+task-sidebar .group-header h2 {
+  flex: 1;
+}
+
 task-sidebar .task-name {
   flex: 1;
   min-width: 0;
@@ -49,20 +73,39 @@ task-sidebar .task-name {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
 task-sidebar .task-row.active {
   background: var(--color-sys-secondary-container, ButtonFace);
   border-inline-start: 3px solid var(--color-sys-primary, Highlight);
 }
-task-sidebar .grip { cursor: grab; padding: 3px; user-select: none; }
-task-sidebar small { color: var(--color-sys-on-surface-subtle, GrayText); }
+
+task-sidebar .grip {
+  cursor: grab;
+  padding: 3px;
+  user-select: none;
+}
+
+task-sidebar small {
+  color: var(--color-sys-on-surface-subtle, GrayText);
+}
+
 task-sidebar .task-row small {
   max-width: 30%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-task-sidebar .drop { outline: 2px dashed Highlight; }
-task-sidebar footer { display: grid; justify-items: start; margin-top: 16px; }
+
+task-sidebar .drop {
+  outline: 2px dashed Highlight;
+}
+
+task-sidebar footer {
+  display: grid;
+  justify-items: start;
+  margin-top: 16px;
+}
+
 task-sidebar dialog {
   background: Canvas;
   border: 1px solid GrayText;
@@ -70,5 +113,14 @@ task-sidebar dialog {
   color: CanvasText;
   max-width: calc(100% - 40px);
 }
-task-sidebar dialog[open], task-sidebar fieldset { display: grid; gap: 8px; }
-task-sidebar dialog label { display: flex; gap: 6px; }
+
+task-sidebar dialog[open],
+ task-sidebar fieldset {
+  display: grid;
+  gap: 8px;
+}
+
+task-sidebar dialog label {
+  display: flex;
+  gap: 6px;
+}
