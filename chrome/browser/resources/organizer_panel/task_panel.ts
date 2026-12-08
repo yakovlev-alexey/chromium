@@ -635,7 +635,7 @@ class TaskSidebar extends HTMLElement {
                               !this.window_.tabs.get(c.id)?.manual)
                       .map(c => c.id);
       if (!ids.length || !name.value.trim())
-        return;
+        return [];
       const id = crypto.randomUUID();
       this.window_.groups.set(id, {
         id,
@@ -657,6 +657,7 @@ class TaskSidebar extends HTMLElement {
       }
       if (!this.window_.members(id).length)
         this.window_.groups.delete(id);
+      return [];
     };
     return {section, accept};
   }
@@ -673,7 +674,7 @@ class TaskSidebar extends HTMLElement {
       section.append(button(label('Create group', 'Создать группу'), () => {
                        const review = accept();
                        finish();
-                       if (review?.length)
+                       if (review.length)
                          this.preview_(review, []);
                      }), button(label('Dismiss', 'Отклонить'), finish));
       return section;
@@ -711,7 +712,7 @@ class TaskSidebar extends HTMLElement {
                 choices.filter(c => c.control.checked).map(c => c.move), false,
                 now());
             for (const set of sets)
-              result.review.push(...(set.accept() ?? []));
+              result.review.push(...set.accept());
             this.dialog_.close();
             if (result.review.length)
               this.preview_(result.review, []);
