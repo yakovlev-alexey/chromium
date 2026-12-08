@@ -4,12 +4,15 @@
 
 #include "chrome/browser/ui/tabs/organizer/organizer_panel_controller.h"
 
+#include <set>
 #include <string_view>
 #include <utility>
 
 #include "base/callback_list.h"
 #include "base/check.h"
 #include "base/functional/bind.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/memory/raw_ref.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/user_metrics.h"
@@ -17,7 +20,12 @@
 #include "base/numerics/clamped_math.h"
 #include "base/strings/strcat.h"
 #include "chrome/app/vector_icons/vector_icons.h"
+#include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
+#include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
 #include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/sessions/session_restore.h"
+#include "chrome/browser/sessions/session_service.h"
+#include "chrome/browser/sessions/session_service_factory.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/ui/actions/actions_util.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
@@ -28,6 +36,7 @@
 #include "chrome/browser/ui/fullscreen/browser_window_fullscreen_controller.h"
 #include "chrome/browser/ui/tabs/organizer/organizer_panel_utils.h"
 #include "chrome/browser/ui/tabs/organizer/organizer_prefs.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
 #include "chrome/browser/ui/views/animations/organizer_panel_animations.h"
@@ -43,11 +52,17 @@
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/feature_engagement/public/feature_constants.h"
+#include "components/performance_manager/public/graph/frame_node.h"
+#include "components/performance_manager/public/graph/graph_operations.h"
+#include "components/performance_manager/public/graph/page_node.h"
+#include "components/performance_manager/public/performance_manager.h"
 #include "components/prefs/pref_service.h"
+#include "components/sessions/content/session_tab_helper.h"
 #include "components/signin/public/base/consent_level.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
 #include "components/site_engagement/content/site_engagement_helper.h"
 #include "components/site_engagement/content/site_engagement_service.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
@@ -271,6 +286,9 @@ OrganizerPanelController::OrganizerPanelController(
           std::make_unique<PanelViewManager>(*this, browser_window)),
       scoped_unowned_user_data_(browser_window.GetUnownedUserDataHost(),
                                 *this) {
+  browser_window.GetTabStripModel()->AddObserver(this);
+  task_expiry_timer_.Start(FROM_HERE, base::Minutes(1), this,
+                           &OrganizerPanelController::CheckInactiveTaskTabs);
   UpdateOrganizerActionItem();
 
   vertical_tab_strip_animation_subscription_ =
@@ -280,7 +298,199 @@ OrganizerPanelController::OrganizerPanelController(
                                           base::Unretained(this)));
 }
 
+void OrganizerPanelController::OnTabStripModelChanged(
+    TabStripModel* model,
+    const TabStripModelChange& change,
+    const TabStripSelectionChange& selection) {
+  const base::Time now = base::Time::Now();
+  std::set<int> open;
+  int active = -1;
+  for (int i = 0; i < model->count(); ++i) {
+    const int id =
+        sessions::SessionTabHelper::IdForTab(model->GetWebContentsAt(i)).id();
+    open.insert(id);
+    task_timing_.try_emplace(id, TaskTabTiming{now, base::Time(), now});
+    if (i == model->active_index()) {
+      active = id;
+    }
+  }
+  if (active != last_active_task_tab_) {
+    if (auto it = task_timing_.find(last_active_task_tab_);
+        it != task_timing_.end()) {
+      it->second.interacted = now;
+    }
+    if (active != -1) {
+      auto& timing = task_timing_.at(active);
+      timing.visited = now;
+      timing.interacted = now;
+    }
+    last_active_task_tab_ = active;
+  }
+  std::erase_if(task_timing_,
+                [&](const auto& pair) { return !open.contains(pair.first); });
+}
+
+OrganizerPanelController::TaskTabTiming
+OrganizerPanelController::GetTaskTabTiming(int id) const {
+  auto it = task_timing_.find(id);
+  return it == task_timing_.end() ? TaskTabTiming{} : it->second;
+}
+
+void OrganizerPanelController::RestoreTaskPlacement(
+    const std::string& placement,
+    const std::map<int, int>& restored_ids) {
+  auto state = base::JSONReader::ReadDict(placement, base::JSON_PARSE_RFC);
+  if (!state || state->FindInt("version") != 1) {
+    return;
+  }
+  auto* tabs = state->FindList("tabs");
+  if (!tabs) {
+    return;
+  }
+  base::ListValue restored;
+  for (auto& entry : *tabs) {
+    auto* tab = entry.GetIfDict();
+    if (!tab) {
+      continue;
+    }
+    const auto mapped = restored_ids.find(tab->FindInt("id").value_or(-1));
+    if (mapped == restored_ids.end()) {
+      continue;
+    }
+    const int id = mapped->second;
+    tab->Set("id", id);
+    auto& timing = task_timing_[id];
+    if (auto opened = tab->FindDouble("opened")) {
+      timing.opened = base::Time::FromMillisecondsSinceUnixEpoch(*opened);
+    }
+    if (id != last_active_task_tab_) {
+      timing.visited = base::Time::FromMillisecondsSinceUnixEpoch(
+          tab->FindDouble("visited").value_or(0));
+      if (auto interacted = tab->FindDouble("interacted")) {
+        timing.interacted =
+            base::Time::FromMillisecondsSinceUnixEpoch(*interacted);
+      }
+    }
+    restored.Append(std::move(entry));
+  }
+  state->Set("tabs", std::move(restored));
+  if (auto json = base::WriteJson(*state)) {
+    SetTaskPlacement(*json);
+  }
+}
+
+void OrganizerPanelController::CheckInactiveTaskTabs() {
+  auto* model = browser_window_->GetTabStripModel();
+  if (task_placement_.empty() || model->closing_all() ||
+      SessionRestore::IsRestoring(browser_window_->GetProfile())) {
+    return;
+  }
+  auto state =
+      base::JSONReader::ReadDict(task_placement_, base::JSON_PARSE_RFC);
+  if (!state || state->FindInt("version") != 1) {
+    return;
+  }
+  const auto* groups = state->FindList("groups");
+  const auto* placements = state->FindList("tabs");
+  if (!groups || !placements) {
+    return;
+  }
+  std::map<std::string, bool> pinned_groups;
+  for (const auto& entry : *groups) {
+    const auto* group = entry.GetIfDict();
+    if (group && group->FindString("id")) {
+      pinned_groups[*group->FindString("id")] =
+          group->FindBool("pinned").value_or(true);
+    }
+  }
+  std::map<int, const base::DictValue*> by_id;
+  for (const auto& entry : *placements) {
+    const auto* tab = entry.GetIfDict();
+    if (tab && tab->FindInt("id")) {
+      by_id[*tab->FindInt("id")] = tab;
+    }
+  }
+  const auto now = base::Time::Now();
+  auto indicator = MediaCaptureDevicesDispatcher::GetInstance()
+                       ->GetMediaStreamCaptureIndicator();
+  for (int i = model->count() - 1; i >= 0; --i) {
+    if (i == model->active_index() || model->IsTabPinned(i)) {
+      continue;
+    }
+    auto* contents = model->GetWebContentsAt(i);
+    const int id = sessions::SessionTabHelper::IdForTab(contents).id();
+    const auto found = by_id.find(id);
+    if (found == by_id.end()) {
+      continue;
+    }
+    const auto& placement = *found->second;
+    if (placement.FindBool("pinned").value_or(true)) {
+      continue;
+    }
+    const std::string* group = placement.FindString("group");
+    if (group &&
+        (!pinned_groups.contains(*group) || pinned_groups.at(*group))) {
+      continue;
+    }
+    auto saved_time = placement.FindDouble("interacted");
+    if (!saved_time || *saved_time <= 0) {
+      continue;
+    }
+    base::Time interacted =
+        std::max(GetTaskTabTiming(id).interacted,
+                 base::Time::FromMillisecondsSinceUnixEpoch(*saved_time));
+    auto last_input = contents->GetLastInteractionTimeTicks();
+    if (!last_input.is_null()) {
+      interacted =
+          std::max(interacted, now - (base::TimeTicks::Now() - last_input));
+    }
+    if (now - interacted < (group ? base::Hours(72) : base::Hours(24))) {
+      continue;
+    }
+    // A restored tab can exist before its renderer, form state and media
+    // indicators are ready. Retry on the next sweep once the document is live.
+    auto page = performance_manager::PerformanceManager::
+        GetPrimaryPageNodeForWebContents(contents);
+    if (!page || contents->IsBeingDestroyed() || contents->IsLoading() ||
+        !contents->GetPrimaryMainFrame()->IsRenderFrameLive() ||
+        contents->GetController().NeedsReload() ||
+        page->GetLoadingState() ==
+            performance_manager::PageNode::LoadingState::kLoadingNotStarted ||
+        !performance_manager::GraphOperations::VisitFrameTreePreOrder(
+            page.get(),
+            [](const performance_manager::FrameNode* frame) {
+              return !frame->IsCapturingMediaStream();
+            }) ||
+        page->HadUserEdits() || page->HadFormInteraction() ||
+        contents->IsCurrentlyAudible() || page->IsAudible() ||
+        contents->NeedToFireBeforeUnload() || contents->IsBeingCaptured() ||
+        !indicator || indicator->IsCapturingUserMedia(contents) ||
+        indicator->IsCapturingDisplay(contents) ||
+        indicator->IsCapturingWindow(contents) ||
+        indicator->IsCapturingTab(contents)) {
+      continue;
+    }
+    model->CloseWebContentsAt(i, CLOSE_CREATE_HISTORICAL_TAB);
+    // Closing a tab can synchronously run observers that change other tabs.
+    // Re-evaluate the whole window before closing another one.
+    break;
+  }
+}
+
+void OrganizerPanelController::SetTaskPlacement(const std::string& placement) {
+  if (task_placement_ == placement) {
+    return;
+  }
+  task_placement_ = placement;
+  if (auto* service =
+          SessionServiceFactory::GetForProfile(browser_window_->GetProfile())) {
+    service->AddWindowExtraData(browser_window_->GetSessionID(), "task_sidebar",
+                                task_placement_);
+  }
+}
+
 OrganizerPanelController::~OrganizerPanelController() {
+  TabStripModelObserver::StopObservingAll(this);
   if (is_visible_) {
     RecordCloseMetrics();
   }

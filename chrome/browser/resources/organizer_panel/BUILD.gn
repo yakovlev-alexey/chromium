@@ -44,6 +44,9 @@ build_webui("build") {
     "organizer_zero_state.html.ts",
     "organizer_zero_state.ts",
     "search_utils.ts",
+    "task_inference.ts",
+    "task_panel.ts",
+    "task_window.ts",
   ]
   css_files = [
     "app.css",

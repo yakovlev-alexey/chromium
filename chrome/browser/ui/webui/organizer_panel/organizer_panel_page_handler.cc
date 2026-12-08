@@ -4,6 +4,7 @@
 
 #include "chrome/browser/ui/webui/organizer_panel/organizer_panel_page_handler.h"
 
+#include <algorithm>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -11,21 +12,76 @@
 #include "base/check.h"
 #include "base/containers/flat_map.h"
 #include "base/functional/bind.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/strings/strcat.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/organizer/organizer_panel_controller.h"
 #include "chrome/browser/ui/tabs/organizer/organizer_prefs.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/tabs/organizer/organizer_panel_host.h"
 #include "chrome/browser/ui/webui/top_chrome/top_chrome_web_ui_controller.h"
 #include "chrome/browser/ui/webui/webui_embedding_context.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
+#include "components/sessions/content/session_tab_helper.h"
+#include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
+#include "net/traffic_annotation/network_traffic_annotation.h"
+#include "services/network/public/cpp/resource_request.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
+#include "services/network/public/cpp/simple_url_loader.h"
 
 namespace {
+
+void FetchOllama(Profile* profile,
+                 const GURL& endpoint,
+                 std::optional<std::string> body,
+                 base::OnceCallback<void(const std::string&)> callback) {
+  constexpr auto annotation =
+      net::DefineNetworkTrafficAnnotation("task_sidebar_local_ollama", R"(
+      semantics {
+        sender: "Task sidebar"
+        description: "Lists local language models or groups tabs with the chosen local model."
+        trigger: "Opening the model picker, or grouping tabs after choosing a model."
+        data: "Tab titles, domains, paths, opening times, opener relationships and group labels."
+        destination: LOCAL
+      }
+      policy {
+        cookies_allowed: NO
+        setting: "Choose an empty model in the task sidebar to disable grouping."
+        policy_exception_justification: "Loopback service explicitly selected by the user."
+      })");
+  auto request = std::make_unique<network::ResourceRequest>();
+  request->url = endpoint;
+  request->credentials_mode = network::mojom::CredentialsMode::kOmit;
+  request->redirect_mode = network::mojom::RedirectMode::kError;
+  request->method = body ? "POST" : "GET";
+  auto loader =
+      network::SimpleURLLoader::Create(std::move(request), annotation);
+  if (body) {
+    loader->AttachStringForUpload(std::move(*body), "application/json");
+  }
+  loader->SetTimeoutDuration(base::Minutes(2));
+  auto* raw_loader = loader.get();
+  raw_loader->DownloadToString(
+      profile->GetDefaultStoragePartition()
+          ->GetURLLoaderFactoryForBrowserProcess()
+          .get(),
+      base::BindOnce(
+          [](std::unique_ptr<network::SimpleURLLoader>,
+             base::OnceCallback<void(const std::string&)> done,
+             std::optional<std::string> reply) {
+            std::move(done).Run(reply.value_or(""));
+          },
+          std::move(loader), std::move(callback)),
+      2 * 1024 * 1024);
+}
 
 // LINT.IfChange(OrganizerAction)
 std::string_view ActionToString(organizer_panel::mojom::Action action) {
@@ -79,6 +135,146 @@ OrganizerPanelPageHandler::OrganizerPanelPageHandler(
 }
 
 OrganizerPanelPageHandler::~OrganizerPanelPageHandler() = default;
+
+void OrganizerPanelPageHandler::ListLocalModels(
+    ListLocalModelsCallback callback) {
+  auto* window = webui::GetBrowserWindowInterface(web_contents_);
+  if (!window) {
+    std::move(callback).Run("");
+    return;
+  }
+  FetchOllama(window->GetProfile(), GURL("http://127.0.0.1:11434/api/tags"),
+              std::nullopt, std::move(callback));
+}
+
+void OrganizerPanelPageHandler::QueryLocalModel(
+    int32_t window_id,
+    const std::string& model,
+    const std::string& instruction,
+    const std::string& metadata,
+    QueryLocalModelCallback callback) {
+  auto* window = webui::GetBrowserWindowInterface(web_contents_);
+  if (!window || window->GetSessionID().id() != window_id || model.empty() ||
+      model.size() > 256 || instruction.size() > 8192 ||
+      metadata.size() > 1024 * 1024) {
+    std::move(callback).Run("");
+    return;
+  }
+  base::DictValue body;
+  body.Set("model", model);
+  body.Set("system", instruction);
+  body.Set("prompt", metadata);
+  body.Set("stream", false);
+  body.Set("format", "json");
+  auto request = base::WriteJson(body);
+  base::DictValue selection;
+  selection.Set("model", model);
+  auto show_request = base::WriteJson(selection);
+  if (!request || !show_request) {
+    std::move(callback).Run("");
+    return;
+  }
+  FetchOllama(window->GetProfile(), GURL("http://127.0.0.1:11434/api/show"),
+              std::move(show_request),
+              base::BindOnce(&OrganizerPanelPageHandler::OnLocalModelDetails,
+                             weak_factory_.GetWeakPtr(), window_id,
+                             std::move(*request), std::move(callback)));
+}
+
+void OrganizerPanelPageHandler::OnLocalModelDetails(
+    int32_t window_id,
+    std::string request,
+    QueryLocalModelCallback callback,
+    const std::string& response) {
+  auto* window = webui::GetBrowserWindowInterface(web_contents_);
+  const auto details =
+      base::JSONReader::ReadDict(response, base::JSON_PARSE_RFC);
+  // A local Ollama server can also host aliases to cloud models. Only send
+  // tab metadata after the selected model resolves to local weights.
+  if (!window || window->GetSessionID().id() != window_id || !details ||
+      details->contains("remote_model") || details->contains("remote_host") ||
+      !details->FindDict("model_info") ||
+      details->FindDict("model_info")->empty()) {
+    std::move(callback).Run("");
+    return;
+  }
+  FetchOllama(window->GetProfile(), GURL("http://127.0.0.1:11434/api/generate"),
+              std::move(request), std::move(callback));
+}
+
+void OrganizerPanelPageHandler::GetTaskSnapshot(
+    GetTaskSnapshotCallback callback) {
+  auto* window = webui::GetBrowserWindowInterface(web_contents_);
+  if (!window || window->GetType() != BrowserWindowInterface::TYPE_NORMAL ||
+      !OrganizerPanelController::From(window)) {
+    std::move(callback).Run(nullptr);
+    return;
+  }
+  auto* controller = OrganizerPanelController::From(window);
+  auto snapshot = organizer_panel::mojom::TaskSnapshot::New();
+  snapshot->window_id = window->GetSessionID().id();
+  snapshot->placement = controller->task_placement();
+  auto* strip = window->GetTabStripModel();
+  for (int i = 0; i < strip->count(); ++i) {
+    auto* contents = strip->GetWebContentsAt(i);
+    auto tab = organizer_panel::mojom::TaskTab::New();
+    tab->id = sessions::SessionTabHelper::IdForTab(contents).id();
+    tab->title = base::UTF16ToUTF8(contents->GetTitle());
+    const GURL& url = contents->GetLastCommittedURL();
+    if (url.SchemeIsHTTPOrHTTPS()) {
+      // Only export host and path. Credentials, query and fragment stay in
+      // the browser process.
+      tab->url = base::StrCat({url.scheme(), "://", url.host(), url.path()});
+    }
+    const auto* opener = strip->GetOpenerOfTabAt(i);
+    tab->opener =
+        opener
+            ? sessions::SessionTabHelper::IdForTab(opener->GetContents()).id()
+            : -1;
+    const auto timing = controller->GetTaskTabTiming(tab->id);
+    tab->opened = timing.opened.InMillisecondsFSinceUnixEpoch();
+    tab->visited = timing.visited.InMillisecondsFSinceUnixEpoch();
+    tab->interacted = timing.interacted.InMillisecondsFSinceUnixEpoch();
+    const auto last_input = contents->GetLastInteractionTimeTicks();
+    if (!last_input.is_null()) {
+      tab->interacted =
+          std::max(tab->interacted,
+                   (base::Time::Now() - (base::TimeTicks::Now() - last_input))
+                       .InMillisecondsFSinceUnixEpoch());
+    }
+    tab->active = i == strip->active_index();
+    snapshot->tabs.push_back(std::move(tab));
+  }
+  std::move(callback).Run(std::move(snapshot));
+}
+
+void OrganizerPanelPageHandler::SaveTaskPlacement(
+    int32_t window_id,
+    const std::string& placement) {
+  auto* window = webui::GetBrowserWindowInterface(web_contents_);
+  if (window && window->GetSessionID().id() == window_id &&
+      placement.size() <= 4 * 1024 * 1024) {
+    if (auto* controller = OrganizerPanelController::From(window)) {
+      controller->SetTaskPlacement(placement);
+    }
+  }
+}
+
+void OrganizerPanelPageHandler::ActivateTaskTab(int32_t window_id,
+                                                int32_t tab_id) {
+  auto* window = webui::GetBrowserWindowInterface(web_contents_);
+  if (!window || window->GetSessionID().id() != window_id) {
+    return;
+  }
+  auto* strip = window->GetTabStripModel();
+  for (int i = 0; i < strip->count(); ++i) {
+    if (sessions::SessionTabHelper::IdForTab(strip->GetWebContentsAt(i)).id() ==
+        tab_id) {
+      strip->ActivateTabAt(i);
+      return;
+    }
+  }
+}
 
 void OrganizerPanelPageHandler::ShowUI() {
   if (auto embedder = webui_controller_->embedder()) {

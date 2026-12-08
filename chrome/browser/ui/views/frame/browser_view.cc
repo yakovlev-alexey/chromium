@@ -2578,6 +2578,13 @@ void BrowserView::OnWindowDidShow() {
     return;
   }
 
+  if (auto* controller = OrganizerPanelController::From(browser_)) {
+    if (controller->GetCurrentOrganizerPanelLocation() ==
+        OrganizerPanelLocation::kVerticalTabStrip) {
+      controller->SetOrganizerVisible(true, /*immediate=*/true);
+    }
+  }
+
   // Show any pending global error bubble.
   GlobalErrorService* service =
       GlobalErrorServiceFactory::GetForProfile(browser_->GetProfile());

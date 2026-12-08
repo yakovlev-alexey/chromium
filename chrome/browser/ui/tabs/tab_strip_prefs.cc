@@ -25,12 +25,11 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
   registry->RegisterBooleanPref(prefs::kOrganizerPanelPinnedToTabstrip, true);
   registry->RegisterBooleanPref(prefs::kEverythingMenuPinnedToTabstrip, true);
   registry->RegisterBooleanPref(prefs::kTabScrollButtonsPinnedToTabstrip, true);
-  registry->RegisterBooleanPref(prefs::kVerticalTabsEnabled, false);
+  registry->RegisterBooleanPref(prefs::kVerticalTabsEnabled, true);
   registry->RegisterBooleanPref(prefs::kVerticalTabsExpandOnHoverEnabled, true);
   registry->RegisterBooleanPref(prefs::kVerticalTabsEnabledFirstTime, false);
   registry->RegisterBooleanPref(prefs::kVerticalTabsCollapsedState, false);
-  registry->RegisterIntegerPref(prefs::kVerticalTabsUncollapsedWidth,
-                                kVerticalTabStripDefaultUncollapsedWidth);
+  registry->RegisterIntegerPref(prefs::kVerticalTabsUncollapsedWidth, 320);
   registry->RegisterTimePref(prefs::kVerticalTabsEverythingMenuLastPressed,
                              base::Time());
 }

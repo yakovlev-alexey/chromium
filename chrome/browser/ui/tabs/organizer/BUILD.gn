@@ -12,6 +12,7 @@ source_set("organizer") {
   public_deps = [
     "//base",
     "//chrome/browser/ui/animation",
+    "//chrome/browser/ui/tabs:tab_strip",
     "//chrome/browser/ui/views/tabs/organizer:organizer_panel_host",
     "//chrome/browser/ui/webui/organizer_panel:mojo_bindings_shared",
     "//chrome/browser/ui/webui/top_chrome",
@@ -35,6 +36,10 @@ source_set("impl") {
     "//chrome/browser:primitives",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/signin",
+    "//chrome/browser/sessions",
+    "//chrome/browser/media/webrtc",
+    "//components/performance_manager",
+    "//components/sessions",
     "//chrome/browser/ui:browser_element_identifiers",
     "//chrome/browser/ui/actions:actions_headers",
     "//chrome/browser/ui/actions:actions_util",
