@@ -104,7 +104,8 @@ class TaskSidebar extends HTMLElement {
       this.window_.groups = new Map(data.groups.map(g => [g.id, g]));
       this.window_.tabs = new Map(data.tabs.map(t => [t.id, t]));
       this.expanded_ = new Map(data.expanded);
-      this.dismissed_ = new Set(data.dismissed);
+      this.dismissed_ = new Set(
+          data.dismissed.map(key => JSON.stringify(JSON.parse(key))));
       this.model_ = data.model;
     } catch {
       this.message_ = label(

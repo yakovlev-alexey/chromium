@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "base/containers/flat_map.h"
+#include "base/json/json_reader.h"
 #include "base/run_loop.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
@@ -248,6 +249,23 @@ IN_PROC_BROWSER_TEST_F(OrganizerPanelPageHandlerBrowserTest,
   controller->SetTaskPlacement("{}");
   controller->RestoreTaskPlacement(saved, {});
   EXPECT_EQ(controller->task_placement(), "{}");
+}
+
+IN_PROC_BROWSER_TEST_F(OrganizerPanelPageHandlerBrowserTest,
+                       RestoredDismissalsUseNewSessionIds) {
+  auto* controller = OrganizerPanelController::From(browser());
+  ASSERT_TRUE(controller);
+  controller->RestoreTaskPlacement(
+      {{"task_sidebar",
+        R"({"version":1,"tabs":[],"dismissed":["[\"release\",[1,2]]","[\"other\",[1,3]]"]})"}},
+      {{1, 200}, {2, 100}});
+  auto state = base::JSONReader::ReadDict(controller->task_placement(),
+                                          base::JSON_PARSE_RFC);
+  ASSERT_TRUE(state);
+  const auto* dismissed = state->FindList("dismissed");
+  ASSERT_TRUE(dismissed);
+  ASSERT_EQ(dismissed->size(), 1u);
+  EXPECT_EQ((*dismissed)[0].GetString(), R"(["release",[100,200]])");
 }
 
 IN_PROC_BROWSER_TEST_F(OrganizerPanelPageHandlerBrowserTest,

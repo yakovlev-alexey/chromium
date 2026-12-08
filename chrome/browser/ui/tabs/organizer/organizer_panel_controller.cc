@@ -486,6 +486,41 @@ void OrganizerPanelController::RestoreTaskPlacement(
     restored.Append(std::move(entry));
   }
   state->Set("tabs", std::move(restored));
+  // The rejection is specific to the same set of open tabs. Rekey it with
+  // the placements, and drop ideas whose original members were not restored.
+  base::ListValue dismissed;
+  if (const auto* keys = state->FindList("dismissed")) {
+    for (const auto& entry : *keys) {
+      if (!entry.is_string()) {
+        continue;
+      }
+      auto key =
+          base::JSONReader::ReadList(entry.GetString(), base::JSON_PARSE_RFC);
+      if (!key || key->size() != 2 || !(*key)[0].is_string() ||
+          !(*key)[1].is_list()) {
+        continue;
+      }
+      const auto& ids = (*key)[1].GetList();
+      std::set<int> new_ids;
+      for (const auto& value : ids) {
+        auto it = restored_ids.find(value.GetIfInt().value_or(-1));
+        if (it != restored_ids.end()) {
+          new_ids.insert(it->second);
+        }
+      }
+      if (new_ids.size() == ids.size()) {
+        base::ListValue sorted;
+        for (int id : new_ids) {
+          sorted.Append(id);
+        }
+        (*key)[1] = base::Value(std::move(sorted));
+        if (auto encoded = base::WriteJson(*key)) {
+          dismissed.Append(std::move(*encoded));
+        }
+      }
+    }
+  }
+  state->Set("dismissed", std::move(dismissed));
   if (auto json = base::WriteJson(*state)) {
     SetTaskPlacement(*json);
   }
